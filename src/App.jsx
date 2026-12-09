@@ -75,12 +75,12 @@ import {
 // 3. En Configuración del proyecto -> Tus apps (</>), copia tus datos aquí abajo:
 
 const PRODUCTION_FIREBASE_CONFIG = {
-  apiKey: 'PEGA_AQUI_TU_API_KEY',
-  authDomain: 'TU-PROYECTO.firebaseapp.com',
-  projectId: 'TU-PROYECTO',
-  storageBucket: 'TU-PROYECTO.firebasestorage.app',
-  messagingSenderId: '000000000000',
-  appId: '1:000000000000:web:0000000000000000000000'
+  apiKey: "AIzaSyDzsLw07DpBbhrM72GkByzQMu48wfJmeBQ",
+  authDomain: "mi-tienda-playeras.firebaseapp.com",
+  projectId: "mi-tienda-playeras",
+  storageBucket: "mi-tienda-playeras.firebasestorage.app",
+  messagingSenderId: "225649790269",
+  appId: "1:225649790269:web:6ea2189471328d1c230954"
 };
 
 // Puedes cambiar este identificador por el nombre corto de tu tienda (sin espacios)
