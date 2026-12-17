@@ -17,7 +17,8 @@ import {
   deleteDoc,
   onSnapshot,
   collection,
-  addDoc
+  addDoc,
+  getDocs
 } from 'firebase/firestore';
 import {
   ShoppingBag,
@@ -63,7 +64,9 @@ import {
   Sparkles,
   Camera,
   Printer,
-  PackagePlus
+  PackagePlus,
+  Receipt,
+  Eye
 } from 'lucide-react';
 
 // ============================================================================
@@ -948,6 +951,228 @@ const SizeGuideModal = ({ isOpen, onClose, category }) => {
 };
 
 // ============================================================================
+// MODAL PARA ENVIAR COMPROBANTE DE PAGO POR FOLIO (VISTA CLIENTE)
+// ============================================================================
+
+const PaymentProofModal = ({ isOpen, onClose, onShowToast }) => {
+  const [folio, setFolio] = useState('');
+  const [senderName, setSenderName] = useState('');
+  const [reference, setReference] = useState('');
+  const [proofImageUrl, setProofImageUrl] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setFolio('');
+    setSenderName('');
+    setReference('');
+    setProofImageUrl('');
+    setSubmitted(false);
+    setError('');
+  }, [isOpen]);
+
+  if (!isOpen) return null;
+
+  const handleFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressImageFile(file, 960, 0.78);
+      setProofImageUrl(compressed);
+      setError('');
+    } catch (err) {
+      setError(err.message || 'No se pudo procesar la imagen del comprobante.');
+    }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+
+    const cleanFolio = folio.trim().toUpperCase();
+    if (!cleanFolio) {
+      setError('Ingresa tu número de venta o folio (ej. PED-1234).');
+      return;
+    }
+    if (!proofImageUrl) {
+      setError('Sube la foto o captura de pantalla de tu comprobante de pago.');
+      return;
+    }
+
+    const normalizedFolio = /^\d+$/.test(cleanFolio) ? `PED-${cleanFolio}` : cleanFolio;
+
+    setSubmitting(true);
+    try {
+      await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'orders'), {
+        recordType: 'proof',
+        folio: normalizedFolio,
+        senderName: senderName.trim(),
+        reference: reference.trim(),
+        proofImageUrl,
+        createdAt: new Date().toISOString()
+      });
+      setSubmitted(true);
+      onShowToast(`Comprobante enviado para ${normalizedFolio}`);
+    } catch (err) {
+      console.error('Error enviando comprobante:', err);
+      setError('No se pudo enviar el comprobante. Intenta de nuevo.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-neutral-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl border border-neutral-200 w-full max-w-md max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-neutral-200 flex items-center justify-between bg-neutral-50">
+          <div className="flex items-center gap-2">
+            <Receipt className="w-4 h-4 text-emerald-600" />
+            <h3 className="font-bold text-neutral-950 text-sm">Enviar Comprobante de Pago</h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-200"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {submitted ? (
+          <div className="p-6 text-center space-y-4">
+            <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
+              <CheckCircle2 className="w-7 h-7" />
+            </div>
+            <div className="space-y-1">
+              <h4 className="font-black text-neutral-950 text-base">¡Comprobante recibido!</h4>
+              <p className="text-xs text-neutral-600">
+                Ya quedó registrado en nuestro sistema para el folio{' '}
+                <strong className="font-mono text-neutral-950">
+                  {/^\d+$/.test(folio.trim()) ? `PED-${folio.trim()}` : folio.trim().toUpperCase()}
+                </strong>
+                . Validaremos tu pago muy pronto.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-full py-2.5 rounded-xl bg-neutral-950 text-white text-xs font-bold hover:bg-neutral-800"
+            >
+              Volver a la tienda
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="p-5 overflow-y-auto space-y-4">
+            <p className="text-xs text-neutral-600 leading-relaxed">
+              ¿Ya realizaste tu transferencia o depósito? Ingresa tu <strong>folio de venta</strong>{' '}
+              y sube la captura para que validemos tu pedido al instante.
+            </p>
+
+            {error && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-neutral-600 mb-1">
+                Folio o Número de Venta *
+              </label>
+              <input
+                type="text"
+                value={folio}
+                onChange={(e) => setFolio(e.target.value.toUpperCase())}
+                placeholder="Ej. PED-4821"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm font-mono font-bold uppercase focus:outline-none focus:ring-2 focus:ring-neutral-950"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-neutral-600 mb-1">
+                  Tu nombre (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={senderName}
+                  onChange={(e) => setSenderName(e.target.value)}
+                  placeholder="Ej. Carlos Méndez"
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-950"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-neutral-600 mb-1">
+                  Clave de rastreo / Ref.
+                </label>
+                <input
+                  type="text"
+                  value={reference}
+                  onChange={(e) => setReference(e.target.value)}
+                  placeholder="Opcional"
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-950"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-neutral-600">
+                Foto o captura del comprobante *
+              </label>
+              {proofImageUrl ? (
+                <div className="relative rounded-xl border border-neutral-200 overflow-hidden bg-neutral-100">
+                  <img
+                    src={proofImageUrl}
+                    alt="Vista previa comprobante"
+                    className="w-full max-h-56 object-contain mx-auto"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setProofImageUrl('')}
+                    className="absolute top-2 right-2 px-2.5 py-1 rounded-lg bg-neutral-950/80 text-white text-[11px] font-semibold hover:bg-red-600"
+                  >
+                    Cambiar foto
+                  </button>
+                </div>
+              ) : (
+                <label className="w-full py-7 px-4 rounded-xl border-2 border-dashed border-neutral-300 bg-neutral-50 hover:bg-neutral-100 cursor-pointer flex flex-col items-center justify-center gap-2 text-center transition-colors">
+                  <Upload className="w-6 h-6 text-neutral-500" />
+                  <span className="text-xs font-bold text-neutral-800">
+                    Toca aquí para subir tu comprobante
+                  </span>
+                  <span className="text-[11px] text-neutral-500">JPG o PNG desde tu galería o cámara</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleFileChange}
+                    className="hidden"
+                  />
+                </label>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-60"
+            >
+              {submitting ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Check className="w-4 h-4" />
+              )}
+              Enviar Comprobante
+            </button>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
 // MODAL CHECKOUT: CONFIRMACIÓN DE PEDIDO Y PAGO DIRECTO DEL CLIENTE
 // ============================================================================
 
@@ -964,6 +1189,8 @@ const CheckoutModal = ({
 }) => {
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
+  const [customerPhone2, setCustomerPhone2] = useState('');
+  const [customerEmail, setCustomerEmail] = useState('');
   const [deliveryMethod, setDeliveryMethod] = useState('envio'); // 'envio' | 'recoger'
   const [address, setAddress] = useState('');
   const [notes, setNotes] = useState('');
@@ -971,14 +1198,41 @@ const CheckoutModal = ({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [confirmedOrder, setConfirmedOrder] = useState(null);
+  const [inlineProofUploading, setInlineProofUploading] = useState(false);
+  const [inlineProofSent, setInlineProofSent] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
     setError('');
     setConfirmedOrder(null);
+    setInlineProofSent(false);
   }, [isOpen]);
 
   if (!isOpen) return null;
+
+  const handleUploadInlineProof = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !confirmedOrder) return;
+    setInlineProofUploading(true);
+    try {
+      const compressed = await compressImageFile(file, 960, 0.78);
+      await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'orders'), {
+        recordType: 'proof',
+        folio: confirmedOrder.folio,
+        senderName: confirmedOrder.customerName || '',
+        reference: 'Subido al finalizar compra',
+        proofImageUrl: compressed,
+        createdAt: new Date().toISOString()
+      });
+      setInlineProofSent(true);
+      onShowToast(`Comprobante adjuntado al folio ${confirmedOrder.folio}`);
+    } catch (err) {
+      console.error('Error subiendo comprobante:', err);
+      onShowToast('No se pudo subir el comprobante', 'warning');
+    } finally {
+      setInlineProofUploading(false);
+    }
+  };
 
   const shippingFee =
     deliveryMethod === 'envio' ? Number(storeConfig.shippingCost) || 0 : 0;
@@ -997,8 +1251,17 @@ const CheckoutModal = ({
     e.preventDefault();
     setError('');
 
-    if (!customerName.trim() || !customerPhone.trim()) {
-      setError('Ingresa tu nombre y número de WhatsApp para confirmar.');
+    if (
+      !customerName.trim() ||
+      !customerPhone.trim() ||
+      !customerPhone2.trim() ||
+      !customerEmail.trim()
+    ) {
+      setError('Completa tu nombre, tus 2 números de celular y tu correo electrónico.');
+      return;
+    }
+    if (!/\S+@\S+\.\S+/.test(customerEmail.trim())) {
+      setError('Ingresa un correo electrónico válido.');
       return;
     }
     if (deliveryMethod === 'envio' && !address.trim()) {
@@ -1040,6 +1303,8 @@ const CheckoutModal = ({
         createdAt: new Date().toISOString(),
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim(),
+        customerPhone2: customerPhone2.trim(),
+        customerEmail: customerEmail.trim().toLowerCase(),
         deliveryMethod,
         address: deliveryMethod === 'envio' ? address.trim() : 'Recoger en tienda / punto de entrega',
         notes: notes.trim(),
@@ -1091,7 +1356,9 @@ const CheckoutModal = ({
       confirmedOrder.total
     )}\n*Método de pago:* ${payLabel}\n*Entrega:* ${confirmedOrder.address}\n*Cliente:* ${
       confirmedOrder.customerName
-    }\n\nTe envío mi comprobante de pago por aquí.`;
+    }\n*Celular 1:* ${confirmedOrder.customerPhone}\n*Celular 2:* ${
+      confirmedOrder.customerPhone2 || 'N/A'
+    }\n*Correo:* ${confirmedOrder.customerEmail || 'N/A'}\n\nTe envío mi comprobante de pago por aquí.`;
     window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`, '_blank');
   };
 
@@ -1190,6 +1457,38 @@ const CheckoutModal = ({
               </div>
             )}
 
+            {/* Subida directa de comprobante al panel del administrador */}
+            <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-bold text-emerald-950">
+                <Receipt className="w-4 h-4 text-emerald-600" />
+                ¿Ya pagaste? Sube tu comprobante aquí mismo
+              </div>
+              {inlineProofSent ? (
+                <p className="text-xs font-semibold text-emerald-700 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  Comprobante recibido para el folio {confirmedOrder.folio}. ¡Gracias!
+                </p>
+              ) : (
+                <label className="w-full py-2.5 px-3 rounded-xl bg-white border border-emerald-300 text-emerald-800 text-xs font-bold hover:bg-emerald-100 cursor-pointer flex items-center justify-center gap-2 transition-colors">
+                  {inlineProofUploading ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Upload className="w-4 h-4" />
+                  )}
+                  {inlineProofUploading
+                    ? 'Enviando comprobante...'
+                    : 'Subir foto/captura de comprobante'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={inlineProofUploading}
+                    onChange={handleUploadInlineProof}
+                    className="hidden"
+                  />
+                </label>
+              )}
+            </div>
+
             <div className="space-y-2.5 pt-2">
               <button
                 type="button"
@@ -1220,7 +1519,7 @@ const CheckoutModal = ({
 
             {/* Datos de contacto */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
+              <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-neutral-600 mb-1">
                   Tu nombre completo *
                 </label>
@@ -1234,13 +1533,37 @@ const CheckoutModal = ({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-neutral-600 mb-1">
-                  WhatsApp / Teléfono *
+                  Celular 1 (WhatsApp principal) *
                 </label>
                 <input
                   type="tel"
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
                   placeholder="10 dígitos"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-950"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-neutral-600 mb-1">
+                  Celular 2 (Contacto alterno) *
+                </label>
+                <input
+                  type="tel"
+                  value={customerPhone2}
+                  onChange={(e) => setCustomerPhone2(e.target.value)}
+                  placeholder="10 dígitos (respaldo)"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-950"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-neutral-600 mb-1">
+                  Correo electrónico *
+                </label>
+                <input
+                  type="email"
+                  value={customerEmail}
+                  onChange={(e) => setCustomerEmail(e.target.value)}
+                  placeholder="correo@ejemplo.com"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-950"
                 />
               </div>
@@ -3039,7 +3362,8 @@ const MerchandiseEntryModal = ({ isOpen, onClose, products, onSubmitEntry }) => 
 // MODAL DE AUTENTICACIÓN (EXCLUSIVO ADMINISTRADOR)
 // ============================================================================
 
-const AuthModal = ({ isOpen, onClose, hasExistingAdmin, onAuthSuccess }) => {
+const AuthModal = ({ isOpen, onClose, hasExistingAdmin, usersLoaded, onAuthSuccess }) => {
+  const canRegisterFirstAdmin = usersLoaded && !hasExistingAdmin;
   const [mode, setMode] = useState('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -3051,8 +3375,8 @@ const AuthModal = ({ isOpen, onClose, hasExistingAdmin, onAuthSuccess }) => {
     if (!isOpen) return;
     setError('');
     setPassword('');
-    setMode(hasExistingAdmin ? 'login' : 'register');
-  }, [isOpen, hasExistingAdmin]);
+    setMode(canRegisterFirstAdmin ? 'register' : 'login');
+  }, [isOpen, canRegisterFirstAdmin]);
 
   if (!isOpen) return null;
 
@@ -3080,8 +3404,9 @@ const AuthModal = ({ isOpen, onClose, hasExistingAdmin, onAuthSuccess }) => {
       setError('Completa tu correo y contraseña.');
       return;
     }
-    if (mode === 'register' && hasExistingAdmin) {
-      setError('Ya existe un administrador registrado. Inicia sesión con tu cuenta.');
+    if (mode === 'register' && !canRegisterFirstAdmin) {
+      setMode('login');
+      setError('El registro de nuevos administradores está cerrado. Inicia sesión con tu cuenta.');
       return;
     }
 
@@ -3091,6 +3416,17 @@ const AuthModal = ({ isOpen, onClose, hasExistingAdmin, onAuthSuccess }) => {
         await signInWithEmailAndPassword(auth, email.trim(), password);
         onAuthSuccess('Bienvenido, Administrador');
       } else {
+        // Doble verificación directa en Firestore para impedir más de un administrador
+        const existingUsersSnap = await getDocs(
+          collection(db, 'artifacts', appId, 'public', 'data', 'users')
+        );
+        const alreadyHasAdmin = existingUsersSnap.docs.some((d) => d.data()?.role === 'admin');
+        if (alreadyHasAdmin) {
+          setMode('login');
+          setError('Ya existe un administrador registrado. El registro está deshabilitado.');
+          return;
+        }
+
         const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
         await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'users', cred.user.uid), {
           uid: cred.user.uid,
@@ -3127,15 +3463,15 @@ const AuthModal = ({ isOpen, onClose, hasExistingAdmin, onAuthSuccess }) => {
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          {!hasExistingAdmin && (
+          {canRegisterFirstAdmin && (
             <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs leading-relaxed">
-              <strong>Configuración inicial:</strong> Crea tu cuenta de{' '}
-              <strong>Administrador</strong> para controlar stock, pedidos y finanzas. Tus clientes
-              no necesitan registrarse para comprar.
+              <strong>Configuración inicial:</strong> Crea tu cuenta única de{' '}
+              <strong>Administrador</strong>. Al finalizar, esta opción desaparecerá
+              automáticamente para mayor seguridad.
             </div>
           )}
 
-          {!hasExistingAdmin && (
+          {canRegisterFirstAdmin && (
             <div className="grid grid-cols-2 bg-neutral-100 p-1 rounded-xl">
               <button
                 type="button"
@@ -3171,7 +3507,7 @@ const AuthModal = ({ isOpen, onClose, hasExistingAdmin, onAuthSuccess }) => {
             </div>
           )}
 
-          {mode === 'register' && !hasExistingAdmin && (
+          {mode === 'register' && canRegisterFirstAdmin && (
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-600 mb-1.5">
                 Tu nombre
@@ -3224,7 +3560,9 @@ const AuthModal = ({ isOpen, onClose, hasExistingAdmin, onAuthSuccess }) => {
             className="w-full py-3 rounded-xl bg-neutral-950 text-white text-sm font-semibold hover:bg-neutral-800 transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
           >
             {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-            {mode === 'login' ? 'Entrar al Panel' : 'Crear Cuenta de Administrador'}
+            {mode === 'register' && canRegisterFirstAdmin
+              ? 'Crear Cuenta de Administrador'
+              : 'Entrar al Panel'}
           </button>
         </form>
       </div>
@@ -3240,12 +3578,14 @@ export default function App() {
   // Autenticación
   const [user, setUser] = useState(null);
   const [usersList, setUsersList] = useState([]);
+  const [usersLoaded, setUsersLoaded] = useState(false);
   const [isSyncing, setIsSyncing] = useState(true);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
 
   // Datos sincronizados desde Firestore
   const [products, setProducts] = useState([]);
   const [orders, setOrders] = useState([]);
+  const [paymentProofs, setPaymentProofs] = useState([]);
   const [movements, setMovements] = useState([]);
   const [storeConfig, setStoreConfig] = useState(INITIAL_STORE_CONFIG);
   const [cart, setCart] = useState([]);
@@ -3256,6 +3596,8 @@ export default function App() {
   const [adminTab, setAdminTab] = useState('orders'); // 'orders' | 'inventory' | 'history' | 'settings'
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
+  const [isProofModalOpen, setIsProofModalOpen] = useState(false);
+  const [viewingProof, setViewingProof] = useState(null);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [isEntryModalOpen, setIsEntryModalOpen] = useState(false);
   const [printLabelsData, setPrintLabelsData] = useState(null);
@@ -3270,6 +3612,7 @@ export default function App() {
   const [adminSearch, setAdminSearch] = useState('');
   const [adminStockFilter, setAdminStockFilter] = useState('all');
   const [orderStatusFilter, setOrderStatusFilter] = useState('todos');
+  const [orderSearch, setOrderSearch] = useState('');
 
   // Modales y notificaciones
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
@@ -3360,10 +3703,11 @@ export default function App() {
     const unsubOrders = onSnapshot(
       ordersCol,
       (snapshot) => {
-        const list = snapshot.docs
+        const docs = snapshot.docs
           .map((d) => ({ id: d.id, ...d.data() }))
           .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
-        setOrders(list);
+        setOrders(docs.filter((d) => d.recordType !== 'proof'));
+        setPaymentProofs(docs.filter((d) => d.recordType === 'proof'));
       },
       (err) => console.error('Error escuchando pedidos:', err)
     );
@@ -3398,6 +3742,7 @@ export default function App() {
       (snapshot) => {
         const list = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
         setUsersList(list);
+        setUsersLoaded(true);
       },
       (err) => console.error('Error escuchando usuarios:', err)
     );
@@ -3411,16 +3756,15 @@ export default function App() {
     };
   }, [user]);
 
-  const currentUserProfile = useMemo(() => {
-    if (!user || user.isAnonymous) return null;
-    return usersList.find((u) => u.uid === user.uid || u.id === user.uid) || null;
-  }, [user, usersList]);
-
-  const isAdmin = currentUserProfile?.role === 'admin';
   const hasExistingAdmin = useMemo(
     () => usersList.some((u) => u.role === 'admin'),
     [usersList]
   );
+
+  const isAdmin = useMemo(() => {
+    if (!user || user.isAnonymous) return false;
+    return usersList.some((u) => u.uid === user.uid && u.role === 'admin');
+  }, [user, usersList]);
 
   useEffect(() => {
     if (!isAdmin && activeMode === 'admin') {
@@ -3431,28 +3775,65 @@ export default function App() {
   const handleSignOut = async () => {
     try {
       await signOut(auth);
-      setActiveMode('client');
       await signInAnonymously(auth);
+      setActiveMode('client');
       showToast('Sesión cerrada');
     } catch (err) {
-      console.error('Error al cerrar sesión:', err);
+      console.error('Error cerrando sesión:', err);
+      showToast('No se pudo cerrar sesión', 'warning');
     }
   };
 
-  // Sincronizar carrito si el stock cambia en tiempo real
-  useEffect(() => {
-    setCart((prevCart) =>
-      prevCart
-        .map((item) => {
-          const prod = products.find((p) => p.id === item.productId);
-          const variant = prod?.variants?.find((v) => v.colorName === item.colorName);
-          const available = variant?.stock?.[item.size] || 0;
-          if (!prod || !variant || available <= 0) return null;
-          return { ...item, quantity: Math.min(item.quantity, available) };
-        })
-        .filter(Boolean)
+  const proofsByFolio = useMemo(() => {
+    const map = {};
+    paymentProofs.forEach((proof) => {
+      const key = (proof.folio || '').trim().toUpperCase();
+      if (!key) return;
+      if (!map[key]) map[key] = [];
+      map[key].push(proof);
+    });
+    return map;
+  }, [paymentProofs]);
+
+  const unmatchedProofs = useMemo(() => {
+    const existingFolios = new Set(
+      orders.map((o) => (o.folio || '').trim().toUpperCase())
     );
-  }, [products]);
+    const q = orderSearch.trim().toLowerCase();
+    return paymentProofs.filter((p) => {
+      const key = (p.folio || '').trim().toUpperCase();
+      if (existingFolios.has(key)) return false;
+      if (!q) return true;
+      return (
+        key.toLowerCase().includes(q) ||
+        (p.senderName || '').toLowerCase().includes(q) ||
+        (p.reference || '').toLowerCase().includes(q)
+      );
+    });
+  }, [paymentProofs, orders, orderSearch]);
+
+  const filteredOrders = useMemo(() => {
+    const q = orderSearch.trim().toLowerCase();
+    return orders.filter((o) => {
+      const folioKey = (o.folio || '').trim().toUpperCase();
+      const hasProof = (proofsByFolio[folioKey]?.length || 0) > 0;
+
+      if (orderStatusFilter === 'con_comprobante') {
+        if (!hasProof) return false;
+      } else if (orderStatusFilter !== 'todos' && o.status !== orderStatusFilter) {
+        return false;
+      }
+
+      if (!q) return true;
+      return (
+        folioKey.toLowerCase().includes(q) ||
+        (o.customerName || '').toLowerCase().includes(q) ||
+        (o.customerPhone || '').toLowerCase().includes(q) ||
+        (o.customerPhone2 || '').toLowerCase().includes(q) ||
+        (o.customerEmail || '').toLowerCase().includes(q)
+      );
+    });
+  }, [orders, orderStatusFilter, orderSearch, proofsByFolio]);
 
   // ==========================================================================
   // LÓGICA DE CARRITO Y MAYOREO AUTOMÁTICO
@@ -3879,7 +4260,9 @@ export default function App() {
       'Fecha',
       'Estado',
       'Cliente',
-      'WhatsApp',
+      'Celular 1 (WhatsApp)',
+      'Celular 2',
+      'Correo Electrónico',
       'Método Pago',
       'Entrega',
       'Prendas',
@@ -3895,6 +4278,8 @@ export default function App() {
       o.status,
       o.customerName,
       o.customerPhone,
+      o.customerPhone2 || '',
+      o.customerEmail || '',
       o.paymentMethod,
       o.deliveryMethod,
       (o.items || []).map((i) => `${i.quantity}x ${i.productName} (${i.colorName}/${i.size})`).join(' | '),
@@ -3984,11 +4369,6 @@ export default function App() {
       return true;
     });
   }, [products, adminSearch, adminStockFilter]);
-
-  const filteredOrders = useMemo(() => {
-    if (orderStatusFilter === 'todos') return orders;
-    return orders.filter((o) => o.status === orderStatusFilter);
-  }, [orders, orderStatusFilter]);
 
   // ==========================================================================
   // RENDER
@@ -4212,15 +4592,26 @@ export default function App() {
                 </p>
               </div>
 
-              <div className="relative w-full md:w-80">
-                <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={clientSearch}
-                  onChange={(e) => setClientSearch(e.target.value)}
-                  placeholder="Buscar por nombre o código..."
-                  className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-neutral-300 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-950"
-                />
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full md:w-auto">
+                <button
+                  type="button"
+                  onClick={() => setIsProofModalOpen(true)}
+                  className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-xs shrink-0 transition-colors"
+                >
+                  <Receipt className="w-4 h-4" />
+                  Enviar Comprobante
+                </button>
+
+                <div className="relative w-full sm:w-72">
+                  <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={clientSearch}
+                    onChange={(e) => setClientSearch(e.target.value)}
+                    placeholder="Buscar por nombre o código..."
+                    className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-neutral-300 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-950"
+                  />
+                </div>
               </div>
             </div>
 
@@ -4456,140 +4847,259 @@ export default function App() {
           {/* PESTAÑA 1: PEDIDOS DE CLIENTES */}
           {adminTab === 'orders' && (
             <section className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  {[
-                    { id: 'todos', label: 'Todos' },
-                    { id: 'pendiente', label: 'Pendientes' },
-                    { id: 'confirmado', label: 'Confirmados' },
-                    { id: 'cancelado', label: 'Cancelados' }
-                  ].map((st) => (
+              {/* Buscador por Folio / Número de Venta */}
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div className="relative flex-1 max-w-md">
+                  <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={orderSearch}
+                    onChange={(e) => setOrderSearch(e.target.value)}
+                    placeholder="Buscar por folio (ej. PED-4821), cliente o celular..."
+                    className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-white border border-neutral-300 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-950"
+                  />
+                  {orderSearch && (
                     <button
-                      key={st.id}
                       type="button"
-                      onClick={() => setOrderStatusFilter(st.id)}
-                      className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all ${
-                        orderStatusFilter === st.id
-                          ? 'bg-neutral-950 text-white border-neutral-950'
-                          : 'bg-white text-neutral-700 border-neutral-200 hover:border-neutral-400'
-                      }`}
+                      onClick={() => setOrderSearch('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-neutral-400 hover:text-neutral-700"
                     >
-                      {st.label}
+                      <X className="w-3.5 h-3.5" />
                     </button>
-                  ))}
+                  )}
                 </div>
 
                 <button
                   type="button"
                   onClick={handleExportOrdersCSV}
-                  className="px-3.5 py-2 rounded-xl border border-neutral-300 bg-white text-xs font-semibold text-neutral-700 hover:bg-neutral-100 flex items-center gap-1.5"
+                  className="px-3.5 py-2.5 rounded-xl border border-neutral-300 bg-white text-xs font-semibold text-neutral-700 hover:bg-neutral-100 flex items-center justify-center gap-1.5 shrink-0"
                 >
                   <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
                   Exportar Ventas (Excel)
                 </button>
               </div>
 
+              <div className="flex flex-wrap items-center gap-2">
+                {[
+                  { id: 'todos', label: 'Todos' },
+                  { id: 'pendiente', label: 'Pendientes' },
+                  { id: 'con_comprobante', label: `Con comprobante (${paymentProofs.length})` },
+                  { id: 'confirmado', label: 'Confirmados' },
+                  { id: 'cancelado', label: 'Cancelados' }
+                ].map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setOrderStatusFilter(st.id)}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all ${
+                      orderStatusFilter === st.id
+                        ? 'bg-neutral-950 text-white border-neutral-950'
+                        : 'bg-white text-neutral-700 border-neutral-200 hover:border-neutral-400'
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+
               {filteredOrders.length === 0 ? (
                 <div className="bg-white rounded-2xl border border-neutral-200 p-10 text-center space-y-2">
                   <ClipboardList className="w-10 h-10 text-neutral-300 mx-auto" />
                   <p className="text-sm font-semibold text-neutral-800">
-                    Aún no hay pedidos en esta sección
+                    {orderSearch
+                      ? `No encontramos ningún pedido con "${orderSearch}"`
+                      : 'Aún no hay pedidos en esta sección'}
                   </p>
                   <p className="text-xs text-neutral-500">
-                    Cuando tus clientes confirmen un pedido desde el enlace de la tienda, aparecerá
-                    aquí al instante.
+                    {orderSearch
+                      ? 'Verifica el número de folio (ej. PED-1234) o limpia la búsqueda.'
+                      : 'Cuando tus clientes confirmen un pedido desde el enlace de la tienda, aparecerá aquí al instante.'}
                   </p>
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {filteredOrders.map((order) => (
-                    <div
-                      key={order.id}
-                      className="bg-white rounded-2xl border border-neutral-200 p-4 sm:p-5 space-y-4"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-neutral-100">
-                        <div>
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-mono font-black text-sm text-neutral-950">
-                              {order.folio}
-                            </span>
-                            <span
-                              className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase ${
-                                order.status === 'confirmado'
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : order.status === 'cancelado'
-                                  ? 'bg-red-100 text-red-800'
-                                  : 'bg-amber-100 text-amber-800'
-                              }`}
-                            >
-                              {order.status}
-                            </span>
-                            <span className="text-xs text-neutral-400">
-                              {formatDateTime(order.createdAt)}
-                            </span>
-                          </div>
-                          <p className="text-sm font-bold text-neutral-900 mt-1">
-                            {order.customerName}{' '}
-                            <span className="font-normal text-neutral-500">
-                              · {order.customerPhone}
-                            </span>
-                          </p>
-                          <p className="text-xs text-neutral-500 mt-0.5">
-                            Pago: <strong className="capitalize">{order.paymentMethod}</strong> ·{' '}
-                            Entrega: {order.address}
-                          </p>
-                        </div>
+                  {filteredOrders.map((order) => {
+                    const orderProofs =
+                      proofsByFolio[(order.folio || '').trim().toUpperCase()] || [];
 
-                        <div className="text-right">
-                          <p className="text-lg font-black text-neutral-950">
-                            {formatMXN(order.total)}
-                          </p>
-                          <p className="text-[11px] font-semibold text-emerald-700">
-                            Ganancia neta: {formatMXN(order.netProfit)}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        {(order.items || []).map((item, idx) => (
-                          <div
-                            key={idx}
-                            className="flex items-center justify-between text-xs bg-neutral-50 px-3 py-2 rounded-lg"
-                          >
-                            <span>
-                              <strong>{item.quantity}x</strong> {item.productName} ·{' '}
-                              <span className="text-neutral-600">
-                                {item.colorName} / Talla <strong>{item.size}</strong>
+                    return (
+                      <div
+                        key={order.id}
+                        className="bg-white rounded-2xl border border-neutral-200 p-4 sm:p-5 space-y-4"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-neutral-100">
+                          <div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-mono font-black text-sm text-neutral-950">
+                                {order.folio}
                               </span>
-                            </span>
-                            <span className="font-bold text-neutral-900">
-                              {formatMXN(item.unitPrice * item.quantity)}
-                            </span>
+                              <span
+                                className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase ${
+                                  order.status === 'confirmado'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : order.status === 'cancelado'
+                                    ? 'bg-red-100 text-red-800'
+                                    : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                {order.status}
+                              </span>
+                              {orderProofs.length > 0 && (
+                                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800 flex items-center gap-1">
+                                  <Receipt className="w-3 h-3" />
+                                  Comprobante adjunto
+                                </span>
+                              )}
+                              <span className="text-xs text-neutral-400">
+                                {formatDateTime(order.createdAt)}
+                              </span>
+                            </div>
+                            <p className="text-sm font-bold text-neutral-900 mt-1">
+                              {order.customerName}{' '}
+                              <span className="font-normal text-neutral-500">
+                                · Cel 1: {order.customerPhone}
+                                {order.customerPhone2 ? ` · Cel 2: ${order.customerPhone2}` : ''}
+                              </span>
+                            </p>
+                            {order.customerEmail && (
+                              <p className="text-xs text-neutral-500 mt-0.5">
+                                Correo: <strong className="text-neutral-700">{order.customerEmail}</strong>
+                              </p>
+                            )}
+                            <p className="text-xs text-neutral-500 mt-0.5">
+                              Pago: <strong className="capitalize">{order.paymentMethod}</strong> ·{' '}
+                              Entrega: {order.address}
+                            </p>
                           </div>
-                        ))}
-                      </div>
 
-                      {order.status === 'pendiente' && (
-                        <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
-                          <button
-                            type="button"
-                            onClick={() => handleCancelOrder(order)}
-                            className="px-3.5 py-2 rounded-xl border border-neutral-300 text-xs font-semibold text-neutral-700 hover:bg-red-50 hover:text-red-600 hover:border-red-200"
-                          >
-                            Cancelar pedido
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleConfirmOrderPayment(order)}
-                            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5"
-                          >
-                            <CheckCircle2 className="w-4 h-4" />
-                            Confirmar pago y descontar stock
-                          </button>
+                          <div className="text-right">
+                            <p className="text-lg font-black text-neutral-950">
+                              {formatMXN(order.total)}
+                            </p>
+                            <p className="text-[11px] font-semibold text-emerald-700">
+                              Ganancia neta: {formatMXN(order.netProfit)}
+                            </p>
+                          </div>
                         </div>
-                      )}
-                    </div>
-                  ))}
+
+                        <div className="space-y-1.5">
+                          {(order.items || []).map((item, idx) => (
+                            <div
+                              key={idx}
+                              className="flex items-center justify-between text-xs bg-neutral-50 px-3 py-2 rounded-lg"
+                            >
+                              <span>
+                                <strong>{item.quantity}x</strong> {item.productName} ·{' '}
+                                <span className="text-neutral-600">
+                                  {item.colorName} / Talla <strong>{item.size}</strong>
+                                </span>
+                              </span>
+                              <span className="font-bold text-neutral-900">
+                                {formatMXN(item.unitPrice * item.quantity)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Comprobantes de pago adjuntos a este folio */}
+                        {orderProofs.length > 0 && (
+                          <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200 space-y-2">
+                            <p className="text-xs font-bold text-blue-950 flex items-center gap-1.5">
+                              <Receipt className="w-3.5 h-3.5 text-blue-600" />
+                              Comprobante(s) enviado(s) por el cliente:
+                            </p>
+                            <div className="flex flex-wrap gap-2.5">
+                              {orderProofs.map((proof) => (
+                                <button
+                                  key={proof.id}
+                                  type="button"
+                                  onClick={() => setViewingProof(proof)}
+                                  className="flex items-center gap-2.5 p-2 rounded-xl bg-white border border-blue-200 hover:border-blue-500 transition-colors text-left"
+                                >
+                                  <img
+                                    src={proof.proofImageUrl}
+                                    alt={`Comprobante ${proof.folio}`}
+                                    className="w-12 h-12 rounded-lg object-cover border border-neutral-200 shrink-0"
+                                  />
+                                  <div className="pr-1">
+                                    <p className="text-xs font-bold text-neutral-900 flex items-center gap-1">
+                                      <Eye className="w-3.5 h-3.5 text-blue-600" />
+                                      Ver comprobante
+                                    </p>
+                                    <p className="text-[10px] text-neutral-500">
+                                      {formatDateTime(proof.createdAt)}
+                                    </p>
+                                    {proof.reference && (
+                                      <p className="text-[10px] text-neutral-600 truncate max-w-[160px]">
+                                        Ref: {proof.reference}
+                                      </p>
+                                    )}
+                                  </div>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {order.status === 'pendiente' && (
+                          <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+                            <button
+                              type="button"
+                              onClick={() => handleCancelOrder(order)}
+                              className="px-3.5 py-2 rounded-xl border border-neutral-300 text-xs font-semibold text-neutral-700 hover:bg-red-50 hover:text-red-600 hover:border-red-200"
+                            >
+                              Cancelar pedido
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleConfirmOrderPayment(order)}
+                              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5"
+                            >
+                              <CheckCircle2 className="w-4 h-4" />
+                              Confirmar pago y descontar stock
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Comprobantes recibidos cuyo folio no coincidió exactamente */}
+              {unmatchedProofs.length > 0 && (
+                <div className="bg-amber-50/70 rounded-2xl border border-amber-200 p-4 space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-bold text-amber-900">
+                    <AlertTriangle className="w-4 h-4 text-amber-600" />
+                    Comprobantes recibidos sin folio coincidente ({unmatchedProofs.length})
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {unmatchedProofs.map((proof) => (
+                      <button
+                        key={proof.id}
+                        type="button"
+                        onClick={() => setViewingProof(proof)}
+                        className="flex items-center gap-3 p-2.5 rounded-xl bg-white border border-amber-200 hover:border-amber-500 text-left transition-colors"
+                      >
+                        <img
+                          src={proof.proofImageUrl}
+                          alt={`Comprobante ${proof.folio}`}
+                          className="w-12 h-12 rounded-lg object-cover border border-neutral-200 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <p className="font-mono text-xs font-black text-neutral-950 truncate">
+                            {proof.folio}
+                          </p>
+                          <p className="text-[11px] text-neutral-600 truncate">
+                            {proof.senderName || 'Sin nombre'}
+                          </p>
+                          <p className="text-[10px] text-neutral-400">
+                            {formatDateTime(proof.createdAt)}
+                          </p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
             </section>
@@ -5468,6 +5978,7 @@ export default function App() {
         isOpen={isAuthModalOpen}
         onClose={() => setIsAuthModalOpen(false)}
         hasExistingAdmin={hasExistingAdmin}
+        usersLoaded={usersLoaded}
         onAuthSuccess={(msg) => showToast(msg)}
       />
 
@@ -5520,6 +6031,53 @@ export default function App() {
         storeConfig={storeConfig}
         onShowToast={showToast}
       />
+
+      <PaymentProofModal
+        isOpen={isProofModalOpen}
+        onClose={() => setIsProofModalOpen(false)}
+        onShowToast={showToast}
+      />
+
+      {/* Visor en grande del comprobante de pago (Admin) */}
+      {viewingProof && (
+        <div
+          className="fixed inset-0 z-50 bg-neutral-950/80 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setViewingProof(null)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-neutral-200 max-w-lg w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 border-b border-neutral-200 flex items-center justify-between bg-neutral-50">
+              <div>
+                <h3 className="font-bold text-sm text-neutral-950 flex items-center gap-2">
+                  <Receipt className="w-4 h-4 text-blue-600" />
+                  Comprobante — <span className="font-mono">{viewingProof.folio}</span>
+                </h3>
+                <p className="text-[11px] text-neutral-500">
+                  {viewingProof.senderName ? `${viewingProof.senderName} · ` : ''}
+                  {formatDateTime(viewingProof.createdAt)}
+                  {viewingProof.reference ? ` · Ref: ${viewingProof.reference}` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingProof(null)}
+                className="p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 bg-neutral-100 overflow-y-auto flex items-center justify-center">
+              <img
+                src={viewingProof.proofImageUrl}
+                alt={`Comprobante ${viewingProof.folio}`}
+                className="max-h-[70vh] w-auto rounded-xl shadow-sm"
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal de confirmación de eliminación */}
       {deleteTarget && (
