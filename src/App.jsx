@@ -67,23 +67,19 @@ import {
 } from 'lucide-react';
 
 // ============================================================================
-// CONFIGURACIÓN DE FIREBASE (LISTA PARA PRODUCCIÓN EN VERCEL)
+// CONFIGURACIÓN DE FIREBASE (CONECTADA A TU PROYECTO)
 // ============================================================================
-// INSTRUCCIONES PARA LANZAR TU TIENDA:
-// 1. Entra a https://console.firebase.google.com y crea tu proyecto.
-// 2. Activa Authentication (Correo/contraseña y Anónimo) y Firestore Database.
-// 3. En Configuración del proyecto -> Tus apps (</>), copia tus datos aquí abajo:
 
 const PRODUCTION_FIREBASE_CONFIG = {
-  apiKey: "AIzaSyDzsLw07DpBbhrM72GkByzQMu48wfJmeBQ",
-  authDomain: "mi-tienda-playeras.firebaseapp.com",
-  projectId: "mi-tienda-playeras",
-  storageBucket: "mi-tienda-playeras.firebasestorage.app",
-  messagingSenderId: "225649790269",
-  appId: "1:225649790269:web:6ea2189471328d1c230954"
+  apiKey: 'AIzaSyDzsLw07DpBbhrM72GkByzQMu48wfJmeBQ',
+  authDomain: 'mi-tienda-playeras.firebaseapp.com',
+  projectId: 'mi-tienda-playeras',
+  storageBucket: 'mi-tienda-playeras.firebasestorage.app',
+  messagingSenderId: '225649790269',
+  appId: '1:225649790269:web:6ea2189471328d1c230954'
 };
 
-// Puedes cambiar este identificador por el nombre corto de tu tienda (sin espacios)
+// Identificador corto de tu tienda en Firestore
 const PRODUCTION_APP_ID = 'mi-tienda-playeras';
 
 const firebaseConfig =
@@ -136,6 +132,16 @@ const SIZE_GUIDE_DATA = {
 
 const INITIAL_STORE_CONFIG = {
   storeName: 'NOIR TEES MX',
+  storeSlogan: 'Envíos a todo México · Calidad Premium',
+  logoUrl: '',
+  backgroundImageUrl: '',
+  backgroundBlur: 10,
+  backgroundOpacity: 25,
+  promoEnabled: true,
+  promoTitle: '¡Oferta especial por compra!',
+  promoText:
+    'Agrega 3 o más playeras (modelos y tallas combinables) al carrito y obtén precio de oferta al instante.',
+  promoColor: 'neutral', // 'neutral' | 'red' | 'emerald' | 'amber'
   whatsappNumber: '529931234567',
   wholesaleMinQty: 3,
   shippingCost: 120,
@@ -143,6 +149,13 @@ const INITIAL_STORE_CONFIG = {
   bankHolder: 'NOIR TEES MX',
   bankClabe: '012180015482930145',
   paymentLinkUrl: 'https://link.mercadopago.com.mx/'
+};
+
+const PROMO_THEMES = {
+  neutral: { label: 'Negro Clásico', bg: 'bg-neutral-950 text-white', icon: 'text-amber-400', link: 'text-neutral-300 hover:text-white' },
+  red: { label: 'Rojo Oferta', bg: 'bg-red-600 text-white', icon: 'text-amber-300', link: 'text-red-100 hover:text-white' },
+  emerald: { label: 'Verde Temporada', bg: 'bg-emerald-700 text-white', icon: 'text-amber-300', link: 'text-emerald-100 hover:text-white' },
+  amber: { label: 'Dorado / Ámbar', bg: 'bg-amber-400 text-neutral-950', icon: 'text-neutral-950', link: 'text-neutral-800 hover:text-neutral-950' }
 };
 
 const INITIAL_PRODUCTS = [
@@ -270,6 +283,12 @@ const formatDateTime = (isoString) => {
   }
 };
 
+const getStoreInitials = (name) => {
+  const words = (name || 'TIENDA').trim().split(/\s+/).filter(Boolean);
+  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+  return (words[0] || 'TI').substring(0, 2).toUpperCase();
+};
+
 const isLightColor = (hex) => {
   if (!hex) return false;
   const clean = hex.replace('#', '');
@@ -325,6 +344,28 @@ const compressImageFile = (file, maxWidth = 720, quality = 0.72) =>
     reader.readAsDataURL(file);
   });
 
+// Comprime el logo manteniendo transparencia PNG
+const compressLogoFile = (file, maxSize = 256) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('No se pudo leer el logo.'));
+    reader.onload = (event) => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Formato de imagen no válido.'));
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/png'));
+      };
+      img.src = event.target.result;
+    };
+    reader.readAsDataURL(file);
+  });
+
 // Descarga de archivos CSV compatibles con Excel (UTF-8 BOM)
 const downloadCSV = (filename, headers, rows) => {
   const escapeCell = (val) => {
@@ -369,15 +410,37 @@ const generateWhatsAppStatusImage = async (product, variant, storeConfig) => {
   ctx.lineWidth = 4;
   ctx.strokeRect(48, 48, 984, 1824);
 
-  // Encabezado marca
+  // Encabezado marca (+ logo si está configurado)
+  let titleY = 145;
+  if (storeConfig.logoUrl) {
+    try {
+      const logoImg = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.crossOrigin = 'anonymous';
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = storeConfig.logoUrl;
+      });
+      const maxLogoH = 74;
+      const maxLogoW = 240;
+      const scale = Math.min(maxLogoW / logoImg.width, maxLogoH / logoImg.height);
+      const lw = logoImg.width * scale;
+      const lh = logoImg.height * scale;
+      ctx.drawImage(logoImg, 540 - lw / 2, 74, lw, lh);
+      titleY = 185;
+    } catch {
+      titleY = 145;
+    }
+  }
+
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '900 46px system-ui, -apple-system, sans-serif';
+  ctx.font = '900 44px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText((storeConfig.storeName || 'TIENDA').toUpperCase(), 540, 145);
+  ctx.fillText((storeConfig.storeName || 'TIENDA').toUpperCase(), 540, titleY);
 
   ctx.fillStyle = '#34D399';
-  ctx.font = '700 28px system-ui, -apple-system, sans-serif';
-  ctx.fillText('● DISPONIBLE PARA ENVÍO INMEDIATO', 540, 198);
+  ctx.font = '700 26px system-ui, -apple-system, sans-serif';
+  ctx.fillText('● DISPONIBLE PARA ENVÍO INMEDIATO', 540, titleY + 46);
 
   // Caja central de imagen
   ctx.fillStyle = '#F5F5F5';
@@ -1790,7 +1853,6 @@ const QuickScannerModal = ({ isOpen, onClose, products, onAdjustStock, onShowToa
   const videoRef = useRef(null);
   const streamRef = useRef(null);
 
-  // Construye índice plano de todos los SKUs
   const skuCatalog = useMemo(() => {
     const list = [];
     products.forEach((p) => {
@@ -1908,7 +1970,6 @@ const QuickScannerModal = ({ isOpen, onClose, products, onAdjustStock, onShowToa
         </div>
 
         <div className="p-5 overflow-y-auto space-y-4">
-          {/* Botón cámara */}
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1946,7 +2007,6 @@ const QuickScannerModal = ({ isOpen, onClose, products, onAdjustStock, onShowToa
             </div>
           )}
 
-          {/* Resultados de SKU */}
           <div className="divide-y divide-neutral-100 border border-neutral-200 rounded-xl overflow-hidden">
             {filteredSkus.map((item) => (
               <div
@@ -2006,7 +2066,6 @@ const PrintLabelsModal = ({ isOpen, onClose, data, storeConfig, onShowToast }) =
 
   const product = data?.product;
 
-  // Lista plana de variantes con SKU y QR
   const variantItems = useMemo(() => {
     if (!product) return [];
     const list = [];
@@ -2180,7 +2239,6 @@ const PrintLabelsModal = ({ isOpen, onClose, data, storeConfig, onShowToast }) =
     printWindow.document.close();
   };
 
-  // Ejemplo en vivo para vista previa
   const previewItem =
     variantItems.find((i) => (counts[i.sku] || 0) > 0) || variantItems[0];
 
@@ -2204,7 +2262,6 @@ const PrintLabelsModal = ({ isOpen, onClose, data, storeConfig, onShowToast }) =
         </div>
 
         <div className="flex-1 overflow-y-auto p-6 space-y-5">
-          {/* Opciones de formato y vista previa */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
             <div className="space-y-3">
               <div>
@@ -2244,7 +2301,6 @@ const PrintLabelsModal = ({ isOpen, onClose, data, storeConfig, onShowToast }) =
               </p>
             </div>
 
-            {/* Vista previa real de la etiqueta */}
             {previewItem && (
               <div className="flex flex-col items-center justify-center p-4 rounded-2xl bg-neutral-100 border border-neutral-200">
                 <span className="text-[10px] font-bold uppercase text-neutral-400 mb-2">
@@ -2286,7 +2342,6 @@ const PrintLabelsModal = ({ isOpen, onClose, data, storeConfig, onShowToast }) =
             )}
           </div>
 
-          {/* Selector de cantidad de etiquetas por color y talla */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <span className="text-xs font-bold uppercase text-neutral-600">
@@ -2399,7 +2454,6 @@ const MerchandiseEntryModal = ({ isOpen, onClose, products, onSubmitEntry }) => 
   const [selectedProductId, setSelectedProductId] = useState('');
   const [supplierNote, setSupplierNote] = useState('');
 
-  // Campos para modelo nuevo
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [category, setCategory] = useState(CATEGORIES[0]);
@@ -2409,7 +2463,6 @@ const MerchandiseEntryModal = ({ isOpen, onClose, products, onSubmitEntry }) => 
   const [badge, setBadge] = useState('Nuevo');
   const [imageUrl, setImageUrl] = useState('');
 
-  // Variantes / cantidades entrantes
   const [variants, setVariants] = useState([
     { colorName: 'Negro', colorHex: '#171717', imageUrl: '', stock: { CH: 5, M: 5, G: 5, XL: 3 } }
   ]);
@@ -2596,7 +2649,6 @@ const MerchandiseEntryModal = ({ isOpen, onClose, products, onSubmitEntry }) => 
         </div>
 
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-5">
-          {/* Selector de tipo de entrada */}
           <div className="grid grid-cols-2 bg-neutral-100 p-1 rounded-xl">
             <button
               type="button"
@@ -2631,7 +2683,6 @@ const MerchandiseEntryModal = ({ isOpen, onClose, products, onSubmitEntry }) => 
             </div>
           )}
 
-          {/* Nota de proveedor / lote */}
           <div>
             <label className="block text-xs font-semibold text-neutral-600 mb-1">
               Proveedor / Lote / Nota de entrada (opcional)
@@ -2647,7 +2698,6 @@ const MerchandiseEntryModal = ({ isOpen, onClose, products, onSubmitEntry }) => 
 
           {entryType === 'new' ? (
             <>
-              {/* Imagen del modelo nuevo */}
               <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200 flex flex-col sm:flex-row items-center gap-4">
                 <div className="w-24 h-24 rounded-xl bg-white border border-neutral-200 flex items-center justify-center overflow-hidden shrink-0">
                   {imageUrl ? (
@@ -2695,7 +2745,6 @@ const MerchandiseEntryModal = ({ isOpen, onClose, products, onSubmitEntry }) => 
                 </div>
               </div>
 
-              {/* Datos básicos y precios */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-neutral-600 mb-1">
@@ -2794,7 +2843,6 @@ const MerchandiseEntryModal = ({ isOpen, onClose, products, onSubmitEntry }) => 
                 </div>
               </div>
 
-              {/* Colores y cantidades entrantes */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold uppercase text-neutral-600">
@@ -2859,7 +2907,6 @@ const MerchandiseEntryModal = ({ isOpen, onClose, products, onSubmitEntry }) => 
               </div>
             </>
           ) : (
-            /* RESURTIR MODELO EXISTENTE */
             <div className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-neutral-600 mb-1">
@@ -2910,7 +2957,6 @@ const MerchandiseEntryModal = ({ isOpen, onClose, products, onSubmitEntry }) => 
                     </div>
                   </div>
 
-                  {/* Actualizar imagen opcional */}
                   <div className="p-3.5 rounded-xl bg-neutral-50 border border-neutral-200 flex items-center justify-between gap-3">
                     <span className="text-xs text-neutral-600 font-medium">
                       ¿Actualizar foto de este color? (opcional)
@@ -2927,7 +2973,6 @@ const MerchandiseEntryModal = ({ isOpen, onClose, products, onSubmitEntry }) => 
                     </label>
                   </div>
 
-                  {/* Cantidades a sumar */}
                   <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2">
                     <span className="text-xs font-bold text-emerald-900">
                       Piezas nuevas que se sumarán al stock actual:
@@ -3239,6 +3284,22 @@ export default function App() {
     }, 3000);
   };
 
+  // Actualiza título y favicon de la pestaña con el nombre y logo de tu tienda
+  useEffect(() => {
+    if (storeConfig.storeName) {
+      document.title = storeConfig.storeName;
+    }
+    if (storeConfig.logoUrl) {
+      let link = document.querySelector("link[rel~='icon']");
+      if (!link) {
+        link = document.createElement('link');
+        link.rel = 'icon';
+        document.head.appendChild(link);
+      }
+      link.href = storeConfig.logoUrl;
+    }
+  }, [storeConfig.storeName, storeConfig.logoUrl]);
+
   // 1. Inicialización de Firebase Auth
   useEffect(() => {
     const initAuth = async () => {
@@ -3529,11 +3590,9 @@ export default function App() {
     }
   };
 
-  // Confirmar pedido pagado y descontar todas sus prendas en bloque
   const handleConfirmOrderPayment = async (order) => {
     if (!isAdmin || order.status !== 'pendiente') return;
     try {
-      // Agrupar descuentos por producto
       const productMap = {};
       order.items.forEach((item) => {
         if (!productMap[item.productId]) {
@@ -3558,7 +3617,6 @@ export default function App() {
         }
       });
 
-      // Guardar productos actualizados
       await Promise.all(
         Object.values(productMap).map((updatedProd) =>
           updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'products', updatedProd.id), {
@@ -3567,7 +3625,6 @@ export default function App() {
         )
       );
 
-      // Registrar movimientos de salida
       await Promise.all(
         order.items.map((item) =>
           addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'movements'), {
@@ -3582,7 +3639,6 @@ export default function App() {
         )
       );
 
-      // Marcar pedido como confirmado
       await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'orders', order.id), {
         status: 'confirmado',
         confirmedAt: new Date().toISOString()
@@ -3621,7 +3677,6 @@ export default function App() {
     }
   };
 
-  // Registrar Entrada de Mercancía Nueva o Resurtido y abrir Etiquetas QR
   const handleMerchandiseEntry = async (payload) => {
     if (!isAdmin) return;
     try {
@@ -3718,6 +3773,30 @@ export default function App() {
     } catch (err) {
       console.error('Error eliminando playera:', err);
       showToast('Error al eliminar playera', 'warning');
+    }
+  };
+
+  const handleUploadStoreLogo = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressedLogo = await compressLogoFile(file, 256);
+      setStoreConfig((prev) => ({ ...prev, logoUrl: compressedLogo }));
+      showToast('Logo cargado (presiona "Guardar configuración" para publicarlo)');
+    } catch (err) {
+      showToast(err.message || 'No se pudo cargar el logo', 'warning');
+    }
+  };
+
+  const handleUploadBackgroundImage = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressedBg = await compressImageFile(file, 1100, 0.72);
+      setStoreConfig((prev) => ({ ...prev, backgroundImageUrl: compressedBg }));
+      showToast('Fondo cargado (presiona "Guardar configuración" para publicarlo)');
+    } catch (err) {
+      showToast(err.message || 'No se pudo cargar la imagen de fondo', 'warning');
     }
   };
 
@@ -3916,10 +3995,28 @@ export default function App() {
   // ==========================================================================
 
   return (
-    <div className="min-h-screen bg-neutral-50 text-neutral-900 font-sans selection:bg-neutral-900 selection:text-white">
+    <div className="min-h-screen bg-neutral-50 text-neutral-900 font-sans selection:bg-neutral-900 selection:text-white relative">
+      {/* IMAGEN DE FONDO DIFUMINADA (SI ESTÁ CONFIGURADA) */}
+      {storeConfig.backgroundImageUrl && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-0 overflow-hidden pointer-events-none select-none"
+        >
+          <img
+            src={storeConfig.backgroundImageUrl}
+            alt=""
+            className="w-full h-full object-cover scale-110 transition-all duration-500"
+            style={{
+              filter: `blur(${Number(storeConfig.backgroundBlur ?? 10)}px)`,
+              opacity: Math.min(1, Math.max(0.05, Number(storeConfig.backgroundOpacity ?? 25) / 100))
+            }}
+          />
+        </div>
+      )}
+
       {/* AVISO SI AÚN NO SE PEGAN LAS CLAVES EN PRODUCCIÓN */}
       {isUsingPlaceholderConfig && (
-        <div className="bg-amber-500 text-neutral-950 px-4 py-2.5 text-center text-xs font-bold">
+        <div className="relative z-40 bg-amber-500 text-neutral-950 px-4 py-2.5 text-center text-xs font-bold">
           Falta conectar Firebase: abre <code className="underline">CatalogoPlayeras.jsx</code> y
           pega tus claves dentro de <code>PRODUCTION_FIREBASE_CONFIG</code> para activar el stock en
           tiempo real.
@@ -3929,11 +4026,21 @@ export default function App() {
       {/* BARRA SUPERIOR */}
       <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-neutral-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3">
-          {/* Marca */}
+          {/* Marca + Logo personalizado */}
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-neutral-950 text-white flex items-center justify-center font-black text-sm tracking-tighter shrink-0">
-              NT
-            </div>
+            {storeConfig.logoUrl ? (
+              <div className="w-10 h-10 rounded-xl bg-white border border-neutral-200 flex items-center justify-center overflow-hidden shrink-0 p-0.5">
+                <img
+                  src={storeConfig.logoUrl}
+                  alt={storeConfig.storeName}
+                  className="w-full h-full object-contain"
+                />
+              </div>
+            ) : (
+              <div className="w-9 h-9 rounded-xl bg-neutral-950 text-white flex items-center justify-center font-black text-sm tracking-tighter shrink-0">
+                {getStoreInitials(storeConfig.storeName)}
+              </div>
+            )}
             <div className="truncate">
               <div className="flex items-center gap-2">
                 <h1 className="font-black text-sm sm:text-base tracking-tight text-neutral-950 truncate">
@@ -3947,7 +4054,7 @@ export default function App() {
               <p className="text-[11px] text-neutral-500 hidden sm:block">
                 {isAdmin
                   ? 'Modo Administrador'
-                  : `Envíos a todo México · Oferta desde ${wholesaleMinQty} pzas`}
+                  : storeConfig.storeSlogan || `Envíos a todo México · Oferta desde ${wholesaleMinQty} pzas`}
               </p>
             </div>
           </div>
@@ -4048,26 +4155,50 @@ export default function App() {
       {/* VISTA CLIENTE (CATÁLOGO DIRECTO PARA PEDIR Y PAGAR)                  */}
       {/* ==================================================================== */}
       {activeMode === 'client' && (
-        <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
-          {/* Banner promocional de Oferta por volumen */}
-          <div className="bg-neutral-950 text-white rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
-            <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
-              <span>
-                <strong>¡Oferta especial por compra!</strong> Agrega{' '}
-                <strong>{wholesaleMinQty} o más playeras</strong> (modelos y tallas combinables) al
-                carrito y obtén precio de oferta al instante.
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setSizeGuideCategory('Oversize')}
-              className="text-xs font-bold underline text-neutral-300 hover:text-white flex items-center gap-1"
-            >
-              <Ruler className="w-3.5 h-3.5" />
-              Ver guía de tallas
-            </button>
-          </div>
+        <main className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+          {/* Banner promocional editable por temporada */}
+          {storeConfig.promoEnabled !== false && (() => {
+            const theme = PROMO_THEMES[storeConfig.promoColor] || PROMO_THEMES.neutral;
+            return (
+              <div
+                className={`${theme.bg} rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm transition-colors`}
+              >
+                <div className="flex items-center gap-2">
+                  <Sparkles className={`w-4 h-4 shrink-0 ${theme.icon}`} />
+                  <span>
+                    {storeConfig.promoTitle && (
+                      <strong className="mr-1.5">{storeConfig.promoTitle}</strong>
+                    )}
+                    {storeConfig.promoText ||
+                      `Agrega ${wholesaleMinQty} o más playeras (modelos y tallas combinables) al carrito y obtén precio de oferta al instante.`}
+                  </span>
+                </div>
+                <div className="flex items-center gap-3">
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveMode('admin');
+                        setAdminTab('settings');
+                      }}
+                      className={`text-xs font-bold underline flex items-center gap-1 ${theme.link}`}
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      Editar oferta
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSizeGuideCategory('Oversize')}
+                    className={`text-xs font-bold underline flex items-center gap-1 ${theme.link}`}
+                  >
+                    <Ruler className="w-3.5 h-3.5" />
+                    Ver guía de tallas
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Buscador y Filtros */}
           <section className="bg-white rounded-2xl border border-neutral-200 p-4 sm:p-6 space-y-4">
@@ -4178,7 +4309,7 @@ export default function App() {
       {/* PANEL ADMIN (EXCLUSIVO PARA ADMINISTRADOR)                           */}
       {/* ==================================================================== */}
       {activeMode === 'admin' && isAdmin && (
-        <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+        <main className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
           {/* KPIs Financieros y Operativos */}
           <section className="grid grid-cols-2 lg:grid-cols-6 gap-3 sm:gap-4">
             <div className="bg-white p-4 rounded-2xl border border-neutral-200">
@@ -4419,7 +4550,6 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* Prendas del pedido */}
                       <div className="space-y-1.5">
                         {(order.items || []).map((item, idx) => (
                           <div
@@ -4439,7 +4569,6 @@ export default function App() {
                         ))}
                       </div>
 
-                      {/* Acciones del pedido */}
                       {order.status === 'pendiente' && (
                         <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
                           <button
@@ -4761,19 +4890,201 @@ export default function App() {
               <div>
                 <h3 className="font-bold text-neutral-950 text-lg">Configuración de Tienda y Pagos</h3>
                 <p className="text-xs text-neutral-500 mt-0.5">
-                  Configura tus datos bancarios SPEI, link de cobro con tarjeta y tus ofertas por cantidad.
+                  Personaliza tu logo, nombre de marca, datos bancarios SPEI y link de cobro con tarjeta.
                 </p>
+              </div>
+
+              {/* LOGO DE LA TIENDA */}
+              <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200 flex flex-col sm:flex-row items-center gap-4">
+                <div className="w-20 h-20 rounded-2xl bg-white border border-neutral-200 flex items-center justify-center overflow-hidden shrink-0 p-1.5 shadow-xs">
+                  {storeConfig.logoUrl ? (
+                    <img
+                      src={storeConfig.logoUrl}
+                      alt="Logo de la tienda"
+                      className="w-full h-full object-contain"
+                    />
+                  ) : (
+                    <span className="font-black text-xl text-neutral-400">
+                      {getStoreInitials(storeConfig.storeName)}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex-1 w-full space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-neutral-800">
+                      Logo de tu Tienda (PNG o JPG)
+                    </label>
+                    {storeConfig.logoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setStoreConfig({ ...storeConfig, logoUrl: '' })}
+                        className="text-xs font-semibold text-red-600 hover:underline"
+                      >
+                        Quitar logo
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="px-3.5 py-2 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 cursor-pointer flex items-center gap-1.5 shrink-0">
+                      <Upload className="w-3.5 h-3.5" />
+                      Subir mi logo
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleUploadStoreLogo}
+                        className="hidden"
+                      />
+                    </label>
+                    <input
+                      type="text"
+                      value={storeConfig.logoUrl || ''}
+                      onChange={(e) => setStoreConfig({ ...storeConfig, logoUrl: e.target.value })}
+                      placeholder="O pega la URL de tu logo..."
+                      className="flex-1 min-w-[180px] px-3 py-2 rounded-xl border border-neutral-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-neutral-950"
+                    />
+                  </div>
+                  <p className="text-[11px] text-neutral-500">
+                    Se mostrará en el encabezado, en la pestaña del navegador y en las tarjetas de Estados de WhatsApp.
+                  </p>
+                </div>
+              </div>
+
+              {/* IMAGEN DE FONDO DIFUMINADA */}
+              <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <label className="text-xs font-bold text-neutral-800 block">
+                      Fondo de la Página (Imagen Difuminada)
+                    </label>
+                    <p className="text-[11px] text-neutral-500">
+                      Sube una foto de tu marca, local o textura para darle estilo al fondo de la tienda.
+                    </p>
+                  </div>
+                  {storeConfig.backgroundImageUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setStoreConfig({ ...storeConfig, backgroundImageUrl: '' })}
+                      className="text-xs font-semibold text-red-600 hover:underline shrink-0"
+                    >
+                      Quitar fondo
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-center gap-3">
+                  <div className="w-full sm:w-28 h-20 rounded-xl bg-white border border-neutral-200 overflow-hidden relative flex items-center justify-center shrink-0">
+                    {storeConfig.backgroundImageUrl ? (
+                      <img
+                        src={storeConfig.backgroundImageUrl}
+                        alt="Vista previa fondo"
+                        className="w-full h-full object-cover scale-110"
+                        style={{
+                          filter: `blur(${Math.round((Number(storeConfig.backgroundBlur ?? 10)) / 2)}px)`,
+                          opacity: Math.min(1, Math.max(0.1, Number(storeConfig.backgroundOpacity ?? 25) / 100))
+                        }}
+                      />
+                    ) : (
+                      <span className="text-[11px] text-neutral-400 font-medium">Sin fondo</span>
+                    )}
+                  </div>
+
+                  <div className="flex-1 w-full space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="px-3.5 py-2 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 cursor-pointer flex items-center gap-1.5 shrink-0">
+                        <Upload className="w-3.5 h-3.5" />
+                        Subir imagen de fondo
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handleUploadBackgroundImage}
+                          className="hidden"
+                        />
+                      </label>
+                      <input
+                        type="text"
+                        value={storeConfig.backgroundImageUrl || ''}
+                        onChange={(e) =>
+                          setStoreConfig({ ...storeConfig, backgroundImageUrl: e.target.value })
+                        }
+                        placeholder="O pega la URL de una imagen..."
+                        className="flex-1 min-w-[180px] px-3 py-2 rounded-xl border border-neutral-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-neutral-950"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {storeConfig.backgroundImageUrl && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-neutral-200/70">
+                    <div>
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-neutral-600 mb-1">
+                        <span>Nivel de difuminado (Blur)</span>
+                        <span className="font-mono text-neutral-900">
+                          {storeConfig.backgroundBlur ?? 10}px
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="24"
+                        value={storeConfig.backgroundBlur ?? 10}
+                        onChange={(e) =>
+                          setStoreConfig({
+                            ...storeConfig,
+                            backgroundBlur: Number(e.target.value)
+                          })
+                        }
+                        className="w-full accent-neutral-950 cursor-pointer"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-neutral-600 mb-1">
+                        <span>Intensidad / Opacidad</span>
+                        <span className="font-mono text-neutral-900">
+                          {storeConfig.backgroundOpacity ?? 25}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="5"
+                        max="75"
+                        value={storeConfig.backgroundOpacity ?? 25}
+                        onChange={(e) =>
+                          setStoreConfig({
+                            ...storeConfig,
+                            backgroundOpacity: Number(e.target.value)
+                          })
+                        }
+                        className="w-full accent-neutral-950 cursor-pointer"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-neutral-600 mb-1">
-                    Nombre de la Tienda
+                    Nombre de la Tienda (visible arriba)
                   </label>
                   <input
                     type="text"
                     value={storeConfig.storeName}
                     onChange={(e) => setStoreConfig({ ...storeConfig, storeName: e.target.value })}
+                    placeholder="Ej. MI MARCA TEES"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-600 mb-1">
+                    Subtítulo / Eslogan (debajo del nombre)
+                  </label>
+                  <input
+                    type="text"
+                    value={storeConfig.storeSlogan || ''}
+                    onChange={(e) => setStoreConfig({ ...storeConfig, storeSlogan: e.target.value })}
+                    placeholder="Ej. Envíos a todo México · Calidad Premium"
                     className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm"
                   />
                 </div>
@@ -4807,7 +5118,7 @@ export default function App() {
                     className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm"
                   />
                 </div>
-                <div>
+                <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-neutral-600 mb-1">
                     Costo de envío (MXN, 0 = Gratis)
                   </label>
@@ -4824,6 +5135,86 @@ export default function App() {
                     className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm"
                   />
                 </div>
+              </div>
+
+              {/* BANNER DE PROMOCIONES DE TEMPORADA */}
+              <div className="pt-4 border-t border-neutral-200 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-700 flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                      Banner de Ofertas / Promociones de Temporada
+                    </h4>
+                    <p className="text-[11px] text-neutral-500">
+                      Cambia el aviso superior según la temporada (Navidad, Buen Fin, 2x1, etc.).
+                    </p>
+                  </div>
+                  <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-semibold text-neutral-700 shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={storeConfig.promoEnabled !== false}
+                      onChange={(e) =>
+                        setStoreConfig({ ...storeConfig, promoEnabled: e.target.checked })
+                      }
+                      className="w-4 h-4 accent-neutral-950 rounded"
+                    />
+                    Mostrar banner
+                  </label>
+                </div>
+
+                {storeConfig.promoEnabled !== false && (
+                  <div className="space-y-3 p-4 rounded-xl bg-neutral-50 border border-neutral-200">
+                    <div>
+                      <label className="block text-xs font-semibold text-neutral-600 mb-1">
+                        Título de la promoción (en negritas)
+                      </label>
+                      <input
+                        type="text"
+                        value={storeConfig.promoTitle || ''}
+                        onChange={(e) =>
+                          setStoreConfig({ ...storeConfig, promoTitle: e.target.value })
+                        }
+                        placeholder="Ej. ¡Promoción Navideña! / ¡Oferta de Buen Fin!"
+                        className="w-full px-3.5 py-2 rounded-xl border border-neutral-300 bg-white text-sm font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-neutral-600 mb-1">
+                        Descripción de la oferta
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={storeConfig.promoText || ''}
+                        onChange={(e) =>
+                          setStoreConfig({ ...storeConfig, promoText: e.target.value })
+                        }
+                        placeholder="Ej. Llévate 3 playeras o más con descuento automático + envío gratis en compras mayores a $1,200."
+                        className="w-full px-3.5 py-2 rounded-xl border border-neutral-300 bg-white text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-neutral-600 mb-1.5">
+                        Color del banner
+                      </label>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {Object.entries(PROMO_THEMES).map(([key, theme]) => (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => setStoreConfig({ ...storeConfig, promoColor: key })}
+                            className={`px-3 py-2 rounded-xl text-xs font-bold border-2 transition-all ${theme.bg} ${
+                              (storeConfig.promoColor || 'neutral') === key
+                                ? 'border-blue-500 scale-[1.02] shadow-sm'
+                                : 'border-transparent opacity-75 hover:opacity-100'
+                            }`}
+                          >
+                            {theme.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="pt-4 border-t border-neutral-200 space-y-4">
@@ -4936,7 +5327,6 @@ export default function App() {
               </button>
             </div>
 
-            {/* Banner progreso de Oferta por piezas */}
             {cart.length > 0 && (
               <div
                 className={`px-5 py-2.5 text-xs font-semibold flex items-center gap-2 ${
