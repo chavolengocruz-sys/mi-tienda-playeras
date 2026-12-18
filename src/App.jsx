@@ -3440,6 +3440,7 @@ const AuthModal = ({ isOpen, onClose, hasExistingAdmin, usersLoaded, onAuthSucce
           return;
         }
 
+        auth.languageCode = 'es';
         await sendPasswordResetEmail(auth, normalizedEmail);
         setSuccessMsg(
           `Enviamos un enlace de recuperación a ${normalizedEmail}. Revisa tu bandeja de entrada o carpeta de spam.`
@@ -3623,8 +3624,8 @@ const AuthModal = ({ isOpen, onClose, hasExistingAdmin, usersLoaded, onAuthSucce
                   className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-950"
                 />
               </div>
-              {mode === 'login' && hasExistingAdmin && (
-                <div className="mt-1.5 text-right">
+              {mode === 'login' && (
+                <div className="mt-2 text-right">
                   <button
                     type="button"
                     onClick={() => {
@@ -3632,7 +3633,7 @@ const AuthModal = ({ isOpen, onClose, hasExistingAdmin, usersLoaded, onAuthSucce
                       setError('');
                       setSuccessMsg('');
                     }}
-                    className="text-xs font-semibold text-neutral-600 hover:text-neutral-950 underline"
+                    className="text-xs font-semibold text-neutral-700 hover:text-neutral-950 underline"
                   >
                     ¿Olvidaste tu contraseña? Recuperar acceso
                   </button>
