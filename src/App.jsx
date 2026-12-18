@@ -327,8 +327,8 @@ const buildSkuCode = (codeOrId, colorName, size) => {
   return `${cleanCode}-${cleanColor}-${size}`;
 };
 
-// Comprime imágenes subidas para mantenerlas ligeras en Firestore (< 1MB)
-const compressImageFile = (file, maxWidth = 720, quality = 0.72) =>
+// Comprime imágenes generales (productos, fondos, comprobantes) en formato JPEG ligero
+const compressImageFile = (file, maxWidth = 800, quality = 0.72) =>
   new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('No se pudo leer la imagen.'));
@@ -349,8 +349,8 @@ const compressImageFile = (file, maxWidth = 720, quality = 0.72) =>
     reader.readAsDataURL(file);
   });
 
-// Comprime el logo manteniendo transparencia PNG
-const compressLogoFile = (file, maxSize = 256) =>
+// Comprime el logo manteniendo transparencia PNG en alta nitidez
+const compressLogoFile = (file, maxSize = 512) =>
   new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('No se pudo leer el logo.'));
@@ -426,13 +426,13 @@ const generateWhatsAppStatusImage = async (product, variant, storeConfig) => {
         el.onerror = reject;
         el.src = storeConfig.logoUrl;
       });
-      const maxLogoH = 74;
-      const maxLogoW = 240;
+      const maxLogoH = 104;
+      const maxLogoW = 320;
       const scale = Math.min(maxLogoW / logoImg.width, maxLogoH / logoImg.height);
       const lw = logoImg.width * scale;
       const lh = logoImg.height * scale;
-      ctx.drawImage(logoImg, 540 - lw / 2, 74, lw, lh);
-      titleY = 185;
+      ctx.drawImage(logoImg, 540 - lw / 2, 64, lw, lh);
+      titleY = 200;
     } catch {
       titleY = 145;
     }
@@ -4284,7 +4284,7 @@ export default function App() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const compressedLogo = await compressLogoFile(file, 256);
+      const compressedLogo = await compressLogoFile(file, 512);
       setStoreConfig((prev) => ({ ...prev, logoUrl: compressedLogo }));
       showToast('Logo cargado (presiona "Guardar configuración" para publicarlo)');
     } catch (err) {
@@ -4617,19 +4617,19 @@ export default function App() {
 
       {/* BARRA SUPERIOR */}
       <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-neutral-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 min-h-[76px] sm:min-h-[84px] py-2 flex items-center justify-between gap-2 sm:gap-4">
           {/* Marca + Logo personalizado */}
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-3 sm:gap-3.5 min-w-0">
             {storeConfig.logoUrl ? (
-              <div className="w-10 h-10 rounded-xl bg-white border border-neutral-200 flex items-center justify-center overflow-hidden shrink-0 p-0.5">
+              <div className="h-14 sm:h-16 min-w-[56px] sm:min-w-[64px] max-w-[150px] sm:max-w-[200px] rounded-2xl bg-white border border-neutral-200/90 shadow-xs flex items-center justify-center overflow-hidden shrink-0 p-1">
                 <img
                   src={storeConfig.logoUrl}
                   alt={storeConfig.storeName}
-                  className="w-full h-full object-contain"
+                  className="max-h-full max-w-full w-auto h-full object-contain"
                 />
               </div>
             ) : (
-              <div className="w-9 h-9 rounded-xl bg-neutral-950 text-white flex items-center justify-center font-black text-sm tracking-tighter shrink-0">
+              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-neutral-950 text-white flex items-center justify-center font-black text-base tracking-tighter shrink-0 shadow-xs">
                 {getStoreInitials(storeConfig.storeName)}
               </div>
             )}
@@ -5618,7 +5618,7 @@ export default function App() {
 
               {/* LOGO DE LA TIENDA */}
               <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200 flex flex-col sm:flex-row items-center gap-4">
-                <div className="w-20 h-20 rounded-2xl bg-white border border-neutral-200 flex items-center justify-center overflow-hidden shrink-0 p-1.5 shadow-xs">
+                <div className="w-28 h-28 rounded-2xl bg-white border border-neutral-200 flex items-center justify-center overflow-hidden shrink-0 p-2 shadow-xs">
                   {storeConfig.logoUrl ? (
                     <img
                       src={storeConfig.logoUrl}
