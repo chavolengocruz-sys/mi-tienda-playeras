@@ -6,6 +6,7 @@ import {
   signInWithCustomToken,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
   signOut,
   onAuthStateChanged
 } from 'firebase/auth';
@@ -140,6 +141,7 @@ const INITIAL_STORE_CONFIG = {
   backgroundImageUrl: '',
   backgroundBlur: 10,
   backgroundOpacity: 25,
+  categories: CATEGORIES,
   promoEnabled: true,
   promoTitle: '¡Oferta especial por compra!',
   promoText:
@@ -1706,10 +1708,11 @@ const CheckoutModal = ({
 // MODAL DE ALTA / EDICIÓN DE PLAYERA (CON COSTO, MAYOREO Y FOTO POR COLOR)
 // ============================================================================
 
-const ProductFormModal = ({ isOpen, onClose, initialProduct, onSave }) => {
+const ProductFormModal = ({ isOpen, onClose, initialProduct, onSave, categories = CATEGORIES }) => {
+  const safeCategories = categories.length > 0 ? categories : CATEGORIES;
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
-  const [category, setCategory] = useState(CATEGORIES[0]);
+  const [category, setCategory] = useState(safeCategories[0]);
   const [price, setPrice] = useState('350');
   const [wholesalePrice, setWholesalePrice] = useState('300');
   const [compareAtPrice, setCompareAtPrice] = useState('');
@@ -1725,7 +1728,7 @@ const ProductFormModal = ({ isOpen, onClose, initialProduct, onSave }) => {
     if (initialProduct) {
       setCode(initialProduct.code || '');
       setName(initialProduct.name || '');
-      setCategory(initialProduct.category || CATEGORIES[0]);
+      setCategory(initialProduct.category || safeCategories[0]);
       setPrice(String(initialProduct.price ?? 350));
       setWholesalePrice(initialProduct.wholesalePrice ? String(initialProduct.wholesalePrice) : '');
       setCompareAtPrice(initialProduct.compareAtPrice ? String(initialProduct.compareAtPrice) : '');
@@ -1742,7 +1745,7 @@ const ProductFormModal = ({ isOpen, onClose, initialProduct, onSave }) => {
     } else {
       setCode(`PR-${String(Date.now()).slice(-4)}`);
       setName('');
-      setCategory(CATEGORIES[0]);
+      setCategory(safeCategories[0]);
       setPrice('350');
       setWholesalePrice('300');
       setCompareAtPrice('');
@@ -1925,7 +1928,10 @@ const ProductFormModal = ({ isOpen, onClose, initialProduct, onSave }) => {
                 onChange={(e) => setCategory(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-neutral-950"
               >
-                {CATEGORIES.map((cat) => (
+                {(category && !safeCategories.includes(category)
+                  ? [category, ...safeCategories]
+                  : safeCategories
+                ).map((cat) => (
                   <option key={cat} value={cat}>
                     {cat}
                   </option>
@@ -2772,14 +2778,15 @@ const PrintLabelsModal = ({ isOpen, onClose, data, storeConfig, onShowToast }) =
 // MODAL ENTRADA DE MERCANCÍA NUEVA (CON IMAGEN + GENERACIÓN DE QR)
 // ============================================================================
 
-const MerchandiseEntryModal = ({ isOpen, onClose, products, onSubmitEntry }) => {
+const MerchandiseEntryModal = ({ isOpen, onClose, products, onSubmitEntry, categories = CATEGORIES }) => {
+  const safeCategories = categories.length > 0 ? categories : CATEGORIES;
   const [entryType, setEntryType] = useState('new'); // 'new' | 'restock'
   const [selectedProductId, setSelectedProductId] = useState('');
   const [supplierNote, setSupplierNote] = useState('');
 
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
-  const [category, setCategory] = useState(CATEGORIES[0]);
+  const [category, setCategory] = useState(safeCategories[0]);
   const [price, setPrice] = useState('380');
   const [wholesalePrice, setWholesalePrice] = useState('320');
   const [cost, setCost] = useState('170');
@@ -2802,7 +2809,7 @@ const MerchandiseEntryModal = ({ isOpen, onClose, products, onSubmitEntry }) => 
     setEntryType('new');
     setCode(`PR-${String(Date.now()).slice(-4)}`);
     setName('');
-    setCategory(CATEGORIES[0]);
+    setCategory(safeCategories[0]);
     setPrice('380');
     setWholesalePrice('320');
     setCost('170');
@@ -3102,7 +3109,7 @@ const MerchandiseEntryModal = ({ isOpen, onClose, products, onSubmitEntry }) => 
                     onChange={(e) => setCategory(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm bg-white"
                   >
-                    {CATEGORIES.map((c) => (
+                    {safeCategories.map((c) => (
                       <option key={c} value={c}>
                         {c}
                       </option>
@@ -3364,16 +3371,18 @@ const MerchandiseEntryModal = ({ isOpen, onClose, products, onSubmitEntry }) => 
 
 const AuthModal = ({ isOpen, onClose, hasExistingAdmin, usersLoaded, onAuthSuccess }) => {
   const canRegisterFirstAdmin = usersLoaded && !hasExistingAdmin;
-  const [mode, setMode] = useState('login');
+  const [mode, setMode] = useState('login'); // 'login' | 'register' | 'reset'
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;
     setError('');
+    setSuccessMsg('');
     setPassword('');
     setMode(canRegisterFirstAdmin ? 'register' : 'login');
   }, [isOpen, canRegisterFirstAdmin]);
@@ -3392,6 +3401,8 @@ const AuthModal = ({ isOpen, onClose, hasExistingAdmin, usersLoaded, onAuthSucce
         return 'La contraseña debe tener al menos 6 caracteres.';
       case 'auth/invalid-email':
         return 'Ingresa un correo electrónico válido.';
+      case 'auth/too-many-requests':
+        return 'Demasiados intentos. Espera unos minutos e intenta de nuevo.';
       default:
         return 'No se pudo completar el acceso. Intenta de nuevo.';
     }
@@ -3400,7 +3411,48 @@ const AuthModal = ({ isOpen, onClose, hasExistingAdmin, usersLoaded, onAuthSucce
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    if (!email.trim() || !password.trim()) {
+    setSuccessMsg('');
+
+    const normalizedEmail = email.trim().toLowerCase();
+
+    if (mode === 'reset') {
+      if (!normalizedEmail || !/\S+@\S+\.\S+/.test(normalizedEmail)) {
+        setError('Ingresa un correo electrónico válido.');
+        return;
+      }
+
+      setLoading(true);
+      try {
+        // Verifica directamente en Firestore que el correo esté registrado como administrador
+        const existingUsersSnap = await getDocs(
+          collection(db, 'artifacts', appId, 'public', 'data', 'users')
+        );
+        const isRegisteredAdmin = existingUsersSnap.docs.some((d) => {
+          const data = d.data();
+          return (
+            data?.role === 'admin' &&
+            (data?.email || '').trim().toLowerCase() === normalizedEmail
+          );
+        });
+
+        if (!isRegisteredAdmin) {
+          setError('Este correo no está registrado como administrador.');
+          return;
+        }
+
+        await sendPasswordResetEmail(auth, normalizedEmail);
+        setSuccessMsg(
+          `Enviamos un enlace de recuperación a ${normalizedEmail}. Revisa tu bandeja de entrada o carpeta de spam.`
+        );
+      } catch (err) {
+        setError(translateAuthError(err.code));
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    if (!normalizedEmail || !password.trim()) {
       setError('Completa tu correo y contraseña.');
       return;
     }
@@ -3413,7 +3465,7 @@ const AuthModal = ({ isOpen, onClose, hasExistingAdmin, usersLoaded, onAuthSucce
     setLoading(true);
     try {
       if (mode === 'login') {
-        await signInWithEmailAndPassword(auth, email.trim(), password);
+        await signInWithEmailAndPassword(auth, normalizedEmail, password);
         onAuthSuccess('Bienvenido, Administrador');
       } else {
         // Doble verificación directa en Firestore para impedir más de un administrador
@@ -3427,11 +3479,11 @@ const AuthModal = ({ isOpen, onClose, hasExistingAdmin, usersLoaded, onAuthSucce
           return;
         }
 
-        const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        const cred = await createUserWithEmailAndPassword(auth, normalizedEmail, password);
         await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'users', cred.user.uid), {
           uid: cred.user.uid,
           name: name.trim() || 'Administrador',
-          email: email.trim().toLowerCase(),
+          email: normalizedEmail,
           role: 'admin',
           createdAt: new Date().toISOString()
         });
@@ -3451,7 +3503,9 @@ const AuthModal = ({ isOpen, onClose, hasExistingAdmin, usersLoaded, onAuthSucce
         <div className="px-6 py-4 border-b border-neutral-200 flex items-center justify-between bg-neutral-50">
           <div className="flex items-center gap-2">
             <Lock className="w-4 h-4 text-neutral-900" />
-            <h2 className="text-base font-bold text-neutral-950">Acceso Administrador</h2>
+            <h2 className="text-base font-bold text-neutral-950">
+              {mode === 'reset' ? 'Recuperar Acceso Admin' : 'Acceso Administrador'}
+            </h2>
           </div>
           <button
             type="button"
@@ -3463,7 +3517,7 @@ const AuthModal = ({ isOpen, onClose, hasExistingAdmin, usersLoaded, onAuthSucce
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          {canRegisterFirstAdmin && (
+          {canRegisterFirstAdmin && mode !== 'reset' && (
             <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs leading-relaxed">
               <strong>Configuración inicial:</strong> Crea tu cuenta única de{' '}
               <strong>Administrador</strong>. Al finalizar, esta opción desaparecerá
@@ -3471,13 +3525,14 @@ const AuthModal = ({ isOpen, onClose, hasExistingAdmin, usersLoaded, onAuthSucce
             </div>
           )}
 
-          {canRegisterFirstAdmin && (
+          {canRegisterFirstAdmin && mode !== 'reset' && (
             <div className="grid grid-cols-2 bg-neutral-100 p-1 rounded-xl">
               <button
                 type="button"
                 onClick={() => {
                   setMode('login');
                   setError('');
+                  setSuccessMsg('');
                 }}
                 className={`py-2 text-xs font-semibold rounded-lg transition-all ${
                   mode === 'login' ? 'bg-white text-neutral-950 shadow-sm' : 'text-neutral-600'
@@ -3490,6 +3545,7 @@ const AuthModal = ({ isOpen, onClose, hasExistingAdmin, usersLoaded, onAuthSucce
                 onClick={() => {
                   setMode('register');
                   setError('');
+                  setSuccessMsg('');
                 }}
                 className={`py-2 text-xs font-semibold rounded-lg transition-all ${
                   mode === 'register' ? 'bg-white text-neutral-950 shadow-sm' : 'text-neutral-600'
@@ -3500,10 +3556,24 @@ const AuthModal = ({ isOpen, onClose, hasExistingAdmin, usersLoaded, onAuthSucce
             </div>
           )}
 
+          {mode === 'reset' && (
+            <p className="text-xs text-neutral-600 leading-relaxed">
+              Ingresa el correo electrónico de administrador registrado. Solo si coincide con tu
+              cuenta te enviaremos un enlace seguro para restablecer tu contraseña.
+            </p>
+          )}
+
           {error && (
             <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>{error}</span>
+            </div>
+          )}
+
+          {successMsg && (
+            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+              <span>{successMsg}</span>
             </div>
           )}
 
@@ -3538,21 +3608,38 @@ const AuthModal = ({ isOpen, onClose, hasExistingAdmin, usersLoaded, onAuthSucce
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-600 mb-1.5">
-              Contraseña
-            </label>
-            <div className="relative">
-              <KeyRound className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Mínimo 6 caracteres"
-                className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-950"
-              />
+          {mode !== 'reset' && (
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-600 mb-1.5">
+                Contraseña
+              </label>
+              <div className="relative">
+                <KeyRound className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Mínimo 6 caracteres"
+                  className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-950"
+                />
+              </div>
+              {mode === 'login' && hasExistingAdmin && (
+                <div className="mt-1.5 text-right">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('reset');
+                      setError('');
+                      setSuccessMsg('');
+                    }}
+                    className="text-xs font-semibold text-neutral-600 hover:text-neutral-950 underline"
+                  >
+                    ¿Olvidaste tu contraseña? Recuperar acceso
+                  </button>
+                </div>
+              )}
             </div>
-          </div>
+          )}
 
           <button
             type="submit"
@@ -3560,10 +3647,26 @@ const AuthModal = ({ isOpen, onClose, hasExistingAdmin, usersLoaded, onAuthSucce
             className="w-full py-3 rounded-xl bg-neutral-950 text-white text-sm font-semibold hover:bg-neutral-800 transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
           >
             {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-            {mode === 'register' && canRegisterFirstAdmin
+            {mode === 'reset'
+              ? 'Enviar enlace de recuperación'
+              : mode === 'register' && canRegisterFirstAdmin
               ? 'Crear Cuenta de Administrador'
               : 'Entrar al Panel'}
           </button>
+
+          {mode === 'reset' && (
+            <button
+              type="button"
+              onClick={() => {
+                setMode('login');
+                setError('');
+                setSuccessMsg('');
+              }}
+              className="w-full py-2 text-xs font-semibold text-neutral-600 hover:text-neutral-950"
+            >
+              Volver a Iniciar Sesión
+            </button>
+          )}
         </form>
       </div>
     </div>
@@ -3619,6 +3722,25 @@ export default function App() {
   const [editingProduct, setEditingProduct] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [toast, setToast] = useState(null);
+
+  // Gestión de categorías editables
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [editingCategoryIndex, setEditingCategoryIndex] = useState(null);
+  const [editingCategoryValue, setEditingCategoryValue] = useState('');
+
+  const categoriesList = useMemo(() => {
+    const raw =
+      Array.isArray(storeConfig.categories) && storeConfig.categories.length > 0
+        ? storeConfig.categories
+        : CATEGORIES;
+    return raw.map((c) => String(c).trim()).filter(Boolean);
+  }, [storeConfig.categories]);
+
+  useEffect(() => {
+    if (selectedCategory !== 'Todas' && !categoriesList.includes(selectedCategory)) {
+      setSelectedCategory('Todas');
+    }
+  }, [categoriesList, selectedCategory]);
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
@@ -4192,6 +4314,95 @@ export default function App() {
     }
   };
 
+  const handleAddCategory = async () => {
+    if (!isAdmin) return;
+    const trimmed = newCategoryName.trim();
+    if (!trimmed) {
+      showToast('Escribe el nombre de la nueva categoría', 'warning');
+      return;
+    }
+    if (categoriesList.some((c) => c.toLowerCase() === trimmed.toLowerCase())) {
+      showToast('Esa categoría ya existe', 'warning');
+      return;
+    }
+    const nextCategories = [...categoriesList, trimmed];
+    const nextConfig = { ...storeConfig, categories: nextCategories };
+    setStoreConfig(nextConfig);
+    setNewCategoryName('');
+    try {
+      await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'store'), nextConfig);
+      showToast(`Categoría "${trimmed}" agregada`);
+    } catch (err) {
+      console.error('Error agregando categoría:', err);
+      showToast('No se pudo guardar la categoría', 'warning');
+    }
+  };
+
+  const handleRenameCategory = async (idx) => {
+    if (!isAdmin) return;
+    const oldName = categoriesList[idx];
+    const trimmed = editingCategoryValue.trim();
+    if (!trimmed) {
+      showToast('El nombre de la categoría no puede estar vacío', 'warning');
+      return;
+    }
+    if (trimmed === oldName) {
+      setEditingCategoryIndex(null);
+      setEditingCategoryValue('');
+      return;
+    }
+    if (
+      categoriesList.some(
+        (c, i) => i !== idx && c.toLowerCase() === trimmed.toLowerCase()
+      )
+    ) {
+      showToast('Ya existe otra categoría con ese nombre', 'warning');
+      return;
+    }
+
+    const nextCategories = categoriesList.map((c, i) => (i === idx ? trimmed : c));
+    const nextConfig = { ...storeConfig, categories: nextCategories };
+    setStoreConfig(nextConfig);
+    setEditingCategoryIndex(null);
+    setEditingCategoryValue('');
+
+    try {
+      await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'store'), nextConfig);
+      const affectedProducts = products.filter((p) => p.category === oldName);
+      if (affectedProducts.length > 0) {
+        await Promise.all(
+          affectedProducts.map((p) =>
+            updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'products', p.id), {
+              category: trimmed
+            })
+          )
+        );
+      }
+      showToast(`Categoría actualizada: "${oldName}" → "${trimmed}"`);
+    } catch (err) {
+      console.error('Error renombrando categoría:', err);
+      showToast('No se pudo actualizar la categoría', 'warning');
+    }
+  };
+
+  const handleDeleteCategory = async (catName) => {
+    if (!isAdmin) return;
+    if (categoriesList.length <= 1) {
+      showToast('Debe existir al menos una categoría', 'warning');
+      return;
+    }
+    const nextCategories = categoriesList.filter((c) => c !== catName);
+    const nextConfig = { ...storeConfig, categories: nextCategories };
+    setStoreConfig(nextConfig);
+    try {
+      await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'settings', 'store'), nextConfig);
+      showToast(`Categoría "${catName}" eliminada`, 'warning');
+    } catch (err) {
+      console.error('Error eliminando categoría:', err);
+      showToast('No se pudo eliminar la categoría', 'warning');
+    }
+  };
+
   const handleResetDemoData = async () => {
     if (!isAdmin) return;
     try {
@@ -4617,7 +4828,7 @@ export default function App() {
 
             <div className="pt-3 border-t border-neutral-100 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div className="flex items-center gap-2 overflow-x-auto pb-1 lg:pb-0">
-                {['Todas', ...CATEGORIES].map((cat) => (
+                {['Todas', ...categoriesList].map((cat) => (
                   <button
                     key={cat}
                     type="button"
@@ -5727,6 +5938,133 @@ export default function App() {
                 )}
               </div>
 
+              {/* GESTIÓN DE CATEGORÍAS DEL CATÁLOGO */}
+              <div className="pt-4 border-t border-neutral-200 space-y-3">
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-700 flex items-center gap-1.5">
+                    <Tag className="w-3.5 h-3.5 text-neutral-700" />
+                    Categorías del Catálogo
+                  </h4>
+                  <p className="text-[11px] text-neutral-500">
+                    Agrega nuevas categorías o edita el nombre de las existentes (las playeras con ese nombre se actualizan automáticamente).
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={newCategoryName}
+                    onChange={(e) => setNewCategoryName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddCategory();
+                      }
+                    }}
+                    placeholder="Ej. Manga Larga, Polo, Sudaderas..."
+                    className="flex-1 px-3.5 py-2 rounded-xl border border-neutral-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-neutral-950"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddCategory}
+                    className="px-4 py-2 rounded-xl bg-neutral-950 text-white text-xs font-bold hover:bg-neutral-800 flex items-center gap-1.5 shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Agregar
+                  </button>
+                </div>
+
+                <div className="divide-y divide-neutral-200 rounded-xl border border-neutral-200 bg-neutral-50/70 overflow-hidden">
+                  {categoriesList.map((cat, idx) => {
+                    const isEditing = editingCategoryIndex === idx;
+                    const countInCat = products.filter((p) => p.category === cat).length;
+
+                    return (
+                      <div
+                        key={`${cat}-${idx}`}
+                        className="px-3.5 py-2.5 flex items-center justify-between gap-2 bg-white"
+                      >
+                        {isEditing ? (
+                          <div className="flex items-center gap-2 flex-1">
+                            <input
+                              type="text"
+                              value={editingCategoryValue}
+                              onChange={(e) => setEditingCategoryValue(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleRenameCategory(idx);
+                                } else if (e.key === 'Escape') {
+                                  setEditingCategoryIndex(null);
+                                  setEditingCategoryValue('');
+                                }
+                              }}
+                              autoFocus
+                              className="flex-1 px-3 py-1.5 rounded-lg border border-neutral-950 text-xs font-semibold focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleRenameCategory(idx)}
+                              className="p-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
+                              title="Guardar nombre"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingCategoryIndex(null);
+                                setEditingCategoryValue('');
+                              }}
+                              className="p-1.5 rounded-lg bg-neutral-200 text-neutral-700 hover:bg-neutral-300"
+                              title="Cancelar"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="text-sm font-semibold text-neutral-900 truncate">
+                                {cat}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-full bg-neutral-100 text-[10px] font-bold text-neutral-500">
+                                {countInCat} {countInCat === 1 ? 'modelo' : 'modelos'}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingCategoryIndex(idx);
+                                  setEditingCategoryValue(cat);
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg border border-neutral-200 text-xs font-semibold text-neutral-700 hover:bg-neutral-100 flex items-center gap-1"
+                                title="Renombrar categoría"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                                Editar
+                              </button>
+                              {categoriesList.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteCategory(cat)}
+                                  className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                                  title="Eliminar categoría"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              )}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="pt-4 border-t border-neutral-200 space-y-4">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-500">
                   Datos de Pago para Clientes
@@ -5987,6 +6325,7 @@ export default function App() {
         onClose={() => setIsProductModalOpen(false)}
         initialProduct={editingProduct}
         onSave={handleSaveProduct}
+        categories={categoriesList}
       />
 
       <SizeGuideModal
@@ -6022,6 +6361,7 @@ export default function App() {
         onClose={() => setIsEntryModalOpen(false)}
         products={products}
         onSubmitEntry={handleMerchandiseEntry}
+        categories={categoriesList}
       />
 
       <PrintLabelsModal
