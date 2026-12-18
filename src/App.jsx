@@ -141,6 +141,9 @@ const INITIAL_STORE_CONFIG = {
   backgroundImageUrl: '',
   backgroundBlur: 10,
   backgroundOpacity: 25,
+  watermarkEnabled: true,
+  watermarkOpacity: 35,
+  watermarkPosition: 'both', // 'corner' | 'center' | 'both'
   categories: CATEGORIES,
   promoEnabled: true,
   promoTitle: '¡Oferta especial por compra!',
@@ -365,6 +368,136 @@ const compressLogoFile = (file, maxSize = 512) =>
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
         resolve(canvas.toDataURL('image/png'));
+      };
+      img.src = event.target.result;
+    };
+    reader.readAsDataURL(file);
+  });
+
+// Comprime imágenes de productos y estampa automáticamente la marca de agua del negocio
+const compressProductImageWithWatermark = (
+  file,
+  storeConfig,
+  maxWidth = 800,
+  quality = 0.78
+) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('No se pudo leer la imagen.'));
+    reader.onload = (event) => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Formato de imagen no válido.'));
+      img.onload = async () => {
+        const canvas = document.createElement('canvas');
+        const scale = Math.min(1, maxWidth / img.width);
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+        if (storeConfig?.watermarkEnabled !== false) {
+          const w = canvas.width;
+          const h = canvas.height;
+          const brandName = (storeConfig?.storeName || 'MI TIENDA').trim().toUpperCase();
+          const alpha = Math.min(
+            0.85,
+            Math.max(0.1, Number(storeConfig?.watermarkOpacity ?? 35) / 100)
+          );
+          const position = storeConfig?.watermarkPosition || 'both';
+
+          // Intenta cargar el logo de la tienda si está configurado
+          let logoImg = null;
+          if (storeConfig?.logoUrl) {
+            try {
+              logoImg = await new Promise((res, rej) => {
+                const el = new Image();
+                el.crossOrigin = 'anonymous';
+                el.onload = () => res(el);
+                el.onerror = rej;
+                el.src = storeConfig.logoUrl;
+              });
+            } catch {
+              logoImg = null;
+            }
+          }
+
+          // 1) Marca de agua central diagonal (protege la foto contra recortes)
+          if (position === 'center' || position === 'both') {
+            ctx.save();
+            ctx.translate(w / 2, h / 2);
+            ctx.rotate((-22 * Math.PI) / 180);
+            ctx.globalAlpha = alpha * 0.85;
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+            ctx.shadowBlur = 10;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+
+            const fontSize = Math.max(20, Math.round(w * 0.062));
+            ctx.font = `900 ${fontSize}px system-ui, -apple-system, sans-serif`;
+            ctx.fillStyle = '#FFFFFF';
+
+            if (logoImg) {
+              const maxLogoW = w * 0.28;
+              const maxLogoH = h * 0.22;
+              const lScale = Math.min(maxLogoW / logoImg.width, maxLogoH / logoImg.height);
+              const lw = logoImg.width * lScale;
+              const lh = logoImg.height * lScale;
+              ctx.drawImage(logoImg, -lw / 2, -lh / 2 - fontSize * 0.65, lw, lh);
+              ctx.fillText(brandName, 0, lh / 2 + fontSize * 0.25);
+            } else {
+              ctx.fillText(brandName, 0, 0);
+            }
+            ctx.restore();
+          }
+
+          // 2) Sello elegante en esquina inferior derecha
+          if (position === 'corner' || position === 'both') {
+            ctx.save();
+            const pad = Math.max(12, Math.round(w * 0.025));
+            const fontSize = Math.max(12, Math.round(w * 0.028));
+            ctx.font = `800 ${fontSize}px system-ui, -apple-system, sans-serif`;
+            const textMetrics = ctx.measureText(brandName);
+            const iconH = logoImg ? Math.round(fontSize * 1.5) : 0;
+            const iconW = logoImg
+              ? Math.min(iconH * 2.2, Math.round((logoImg.width / logoImg.height) * iconH))
+              : 0;
+            const innerGap = logoImg ? Math.round(fontSize * 0.45) : 0;
+            const pillPadX = Math.round(fontSize * 0.75);
+            const pillPadY = Math.round(fontSize * 0.45);
+            const pillW = pillPadX * 2 + iconW + innerGap + textMetrics.width;
+            const pillH = Math.max(fontSize, iconH) + pillPadY * 2;
+            const pillX = w - pillW - pad;
+            const pillY = h - pillH - pad;
+
+            ctx.globalAlpha = Math.min(0.95, alpha + 0.42);
+            ctx.fillStyle = 'rgba(15, 15, 15, 0.58)';
+            ctx.beginPath();
+            ctx.roundRect(pillX, pillY, pillW, pillH, Math.round(pillH / 2));
+            ctx.fill();
+
+            if (logoImg) {
+              ctx.drawImage(
+                logoImg,
+                pillX + pillPadX,
+                pillY + (pillH - iconH) / 2,
+                iconW,
+                iconH
+              );
+            }
+
+            ctx.fillStyle = '#FFFFFF';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(
+              brandName,
+              pillX + pillPadX + iconW + innerGap,
+              pillY + pillH / 2 + 1
+            );
+            ctx.restore();
+          }
+        }
+
+        resolve(canvas.toDataURL('image/jpeg', quality));
       };
       img.src = event.target.result;
     };
@@ -1708,7 +1841,14 @@ const CheckoutModal = ({
 // MODAL DE ALTA / EDICIÓN DE PLAYERA (CON COSTO, MAYOREO Y FOTO POR COLOR)
 // ============================================================================
 
-const ProductFormModal = ({ isOpen, onClose, initialProduct, onSave, categories = CATEGORIES }) => {
+const ProductFormModal = ({
+  isOpen,
+  onClose,
+  initialProduct,
+  onSave,
+  categories = CATEGORIES,
+  storeConfig
+}) => {
   const safeCategories = categories.length > 0 ? categories : CATEGORIES;
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
@@ -1769,7 +1909,7 @@ const ProductFormModal = ({ isOpen, onClose, initialProduct, onSave, categories 
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const compressed = await compressImageFile(file);
+      const compressed = await compressProductImageWithWatermark(file, storeConfig, 800, 0.78);
       setImageUrl(compressed);
       setError('');
     } catch (err) {
@@ -1781,7 +1921,7 @@ const ProductFormModal = ({ isOpen, onClose, initialProduct, onSave, categories 
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const compressed = await compressImageFile(file, 640, 0.7);
+      const compressed = await compressProductImageWithWatermark(file, storeConfig, 640, 0.74);
       handleVariantChange(idx, 'imageUrl', compressed);
       setError('');
     } catch (err) {
@@ -2013,156 +2153,175 @@ const ProductFormModal = ({ isOpen, onClose, initialProduct, onSave, categories 
 
           {/* Foto general opcional */}
           <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <label className="text-xs font-semibold uppercase tracking-wider text-neutral-600">
                 Foto general (opcional — también puedes subir foto por cada color abajo)
               </label>
-              {imageUrl && (
-                <button
-                  type="button"
-                  onClick={() => setImageUrl('')}
-                  className="text-xs font-semibold text-red-600 hover:underline"
-                >
-                  Quitar foto
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {storeConfig?.watermarkEnabled !== false && (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                    Marca de agua activa
+                  </span>
+                )}
+                {imageUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setImageUrl('')}
+                    className="text-xs font-semibold text-red-600 hover:underline"
+                  >
+                    Quitar foto
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="flex flex-col sm:flex-row items-center gap-3">
-              <label className="w-full sm:w-auto px-4 py-2 rounded-xl border border-neutral-300 bg-white text-xs font-semibold text-neutral-700 hover:bg-neutral-100 cursor-pointer flex items-center justify-center gap-2 shrink-0">
-                <Upload className="w-4 h-4" />
-                Subir imagen
+              <div className="w-16 h-16 rounded-xl bg-white border border-neutral-200 flex items-center justify-center overflow-hidden shrink-0">
+                {imageUrl ? (
+                  <img src={imageUrl} alt="Vista previa" className="w-full h-full object-cover" />
+                ) : (
+                  <TShirtSVG
+                    color={variants[0]?.colorHex || '#171717'}
+                    category={category}
+                    className="w-14 h-14"
+                  />
+                )}
+              </div>
+              <div className="flex-1 w-full flex flex-wrap items-center gap-2">
+                <label className="px-3.5 py-2 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 cursor-pointer flex items-center gap-1.5 shrink-0">
+                  <Upload className="w-3.5 h-3.5" />
+                  Subir foto
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleMainFileUpload}
+                    className="hidden"
+                  />
+                </label>
                 <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleMainFileUpload}
-                  className="hidden"
+                  type="text"
+                  value={imageUrl}
+                  onChange={(e) => setImageUrl(e.target.value)}
+                  placeholder="O pega la URL de una foto..."
+                  className="flex-1 min-w-[160px] px-3 py-2 rounded-xl border border-neutral-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-neutral-950"
                 />
-              </label>
-              <input
-                type="text"
-                value={imageUrl}
-                onChange={(e) => setImageUrl(e.target.value)}
-                placeholder="O pega la URL de una imagen..."
-                className="w-full px-3.5 py-2 rounded-xl border border-neutral-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-neutral-950"
-              />
+              </div>
             </div>
           </div>
 
-          {/* Variantes de Color, Foto por Color y Stock */}
+          {/* Variantes de colores y tallas */}
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold uppercase tracking-wider text-neutral-600">
-                Colores, Foto por Color y Stock
-              </label>
+              <span className="text-xs font-bold uppercase tracking-wider text-neutral-600">
+                Colores, Foto por Color y Stock por Talla
+              </span>
               <button
                 type="button"
                 onClick={handleAddVariant}
-                className="px-3 py-1.5 rounded-lg bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 flex items-center gap-1"
+                className="px-3 py-1.5 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 flex items-center gap-1"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Agregar color
               </button>
             </div>
 
-            <div className="space-y-3">
-              {variants.map((variant, idx) => (
-                <div
-                  key={idx}
-                  className="p-3.5 rounded-xl border border-neutral-200 bg-neutral-50/70 space-y-3"
-                >
-                  <div className="flex items-center gap-2.5">
+            {variants.map((variant, idx) => (
+              <div
+                key={idx}
+                className="p-4 rounded-xl border border-neutral-200 bg-neutral-50/70 space-y-3"
+              >
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <input
+                    type="color"
+                    value={variant.colorHex}
+                    onChange={(e) => handleVariantChange(idx, 'colorHex', e.target.value)}
+                    className="w-9 h-9 rounded-lg border border-neutral-300 cursor-pointer bg-white shrink-0"
+                  />
+                  <input
+                    type="text"
+                    value={variant.colorName}
+                    onChange={(e) => handleVariantChange(idx, 'colorName', e.target.value)}
+                    placeholder="Nombre del color"
+                    className="flex-1 min-w-[140px] px-3 py-2 rounded-xl border border-neutral-300 bg-white text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-neutral-950"
+                  />
+                  <label className="px-3 py-2 rounded-xl border border-neutral-300 bg-white text-xs font-semibold text-neutral-700 hover:bg-neutral-100 cursor-pointer flex items-center gap-1.5 shrink-0">
+                    <Camera className="w-3.5 h-3.5" />
+                    {variant.imageUrl ? 'Cambiar foto' : 'Foto color'}
                     <input
-                      type="color"
-                      value={variant.colorHex}
-                      onChange={(e) => handleVariantChange(idx, 'colorHex', e.target.value)}
-                      className="w-9 h-9 rounded-lg border border-neutral-300 cursor-pointer bg-white p-0.5 shrink-0"
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => handleVariantFileUpload(idx, e)}
+                      className="hidden"
                     />
-                    <input
-                      type="text"
-                      value={variant.colorName}
-                      onChange={(e) => handleVariantChange(idx, 'colorName', e.target.value)}
-                      placeholder="Nombre del color"
-                      className="flex-1 px-3 py-2 rounded-lg border border-neutral-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-neutral-950"
-                    />
-                    {variants.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveVariant(idx)}
-                        className="p-2 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 transition-colors"
-                        title="Quitar color"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Foto específica de este color */}
-                  <div className="flex items-center gap-2">
-                    <label className="px-3 py-1.5 rounded-lg border border-neutral-300 bg-white text-[11px] font-semibold text-neutral-700 hover:bg-neutral-100 cursor-pointer flex items-center gap-1.5 shrink-0">
-                      <Camera className="w-3.5 h-3.5" />
-                      Foto de este color
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) => handleVariantFileUpload(idx, e)}
-                        className="hidden"
-                      />
-                    </label>
-                    <input
-                      type="text"
-                      value={variant.imageUrl || ''}
-                      onChange={(e) => handleVariantChange(idx, 'imageUrl', e.target.value)}
-                      placeholder="URL foto de este color (opcional)"
-                      className="flex-1 px-2.5 py-1.5 rounded-lg border border-neutral-300 bg-white text-xs"
-                    />
-                    {variant.imageUrl && (
-                      <button
-                        type="button"
-                        onClick={() => handleVariantChange(idx, 'imageUrl', '')}
-                        className="text-[11px] text-red-600 font-semibold px-1.5"
-                      >
-                        Quitar
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-4 gap-2">
-                    {SIZES.map((sz) => (
-                      <div key={sz}>
-                        <label className="block text-[10px] font-bold text-neutral-500 uppercase mb-1">
-                          Talla {sz}
-                        </label>
-                        <input
-                          type="number"
-                          min="0"
-                          value={variant.stock?.[sz] ?? 0}
-                          onChange={(e) => handleVariantStockChange(idx, sz, e.target.value)}
-                          className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-300 bg-white text-sm font-semibold text-center focus:outline-none focus:ring-2 focus:ring-neutral-950"
-                        />
-                      </div>
-                    ))}
-                  </div>
+                  </label>
+                  {variant.imageUrl && (
+                    <button
+                      type="button"
+                      onClick={() => handleVariantChange(idx, 'imageUrl', '')}
+                      className="text-[11px] font-semibold text-red-600 hover:underline"
+                    >
+                      Quitar
+                    </button>
+                  )}
+                  {variants.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveVariant(idx)}
+                      className="p-2 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50"
+                      title="Eliminar color"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
-              ))}
-            </div>
+
+                {variant.imageUrl && (
+                  <div className="flex items-center gap-2.5">
+                    <img
+                      src={variant.imageUrl}
+                      alt={variant.colorName}
+                      className="w-12 h-12 rounded-lg object-cover border border-neutral-200 bg-white"
+                    />
+                    <span className="text-[11px] text-emerald-700 font-semibold">
+                      Foto lista para {variant.colorName}
+                    </span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-4 gap-2">
+                  {SIZES.map((sz) => (
+                    <div key={sz}>
+                      <label className="block text-[10px] font-bold text-neutral-500 text-center mb-1">
+                        Talla {sz}
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={variant.stock?.[sz] ?? 0}
+                        onChange={(e) => handleVariantStockChange(idx, sz, e.target.value)}
+                        className="w-full py-2 rounded-lg border border-neutral-300 bg-white text-xs font-bold text-center focus:outline-none focus:ring-2 focus:ring-neutral-950"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
           </div>
 
-          {/* Botones */}
           <div className="pt-3 border-t border-neutral-200 flex items-center justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2.5 rounded-xl text-sm font-semibold text-neutral-700 hover:bg-neutral-100"
+              className="px-4 py-2.5 rounded-xl text-xs font-semibold text-neutral-700 hover:bg-neutral-100"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              className="px-5 py-2.5 rounded-xl bg-neutral-950 text-white text-sm font-semibold hover:bg-neutral-800 flex items-center gap-1.5"
+              className="px-5 py-2.5 rounded-xl bg-neutral-950 text-white text-xs font-bold hover:bg-neutral-800 flex items-center gap-1.5"
             >
               <Check className="w-4 h-4" />
-              Guardar Playera
+              {initialProduct ? 'Guardar cambios' : 'Crear playera'}
             </button>
           </div>
         </form>
@@ -2172,25 +2331,29 @@ const ProductFormModal = ({ isOpen, onClose, initialProduct, onSave, categories 
 };
 
 // ============================================================================
-// MODAL ESCÁNER QR / SKU RÁPIDO (EXCLUSIVO ADMIN)
+// MODAL ESCÁNER RÁPIDO POR SKU / CÓDIGO DE PRENDA (ADMIN)
 // ============================================================================
 
 const QuickScannerModal = ({ isOpen, onClose, products, onAdjustStock, onShowToast }) => {
-  const [skuInput, setSkuInput] = useState('');
-  const [cameraActive, setCameraActive] = useState(false);
-  const [cameraError, setCameraError] = useState('');
-  const videoRef = useRef(null);
-  const streamRef = useRef(null);
+  const [query, setQuery] = useState('');
+  const [actionMode, setActionMode] = useState('out'); // 'out' (-1) | 'in' (+1)
+  const inputRef = useRef(null);
 
-  const skuCatalog = useMemo(() => {
-    const list = [];
+  useEffect(() => {
+    if (!isOpen) return;
+    setQuery('');
+    setTimeout(() => inputRef.current?.focus(), 60);
+  }, [isOpen]);
+
+  const allSkus = useMemo(() => {
+    const items = [];
     products.forEach((p) => {
       (p.variants || []).forEach((v) => {
         SIZES.forEach((sz) => {
-          list.push({
+          items.push({
             sku: buildSkuCode(p.code || p.id, v.colorName, sz),
-            productCode: p.code || '',
             productId: p.id,
+            productCode: p.code || '',
             productName: p.name,
             colorName: v.colorName,
             colorHex: v.colorHex,
@@ -2200,77 +2363,13 @@ const QuickScannerModal = ({ isOpen, onClose, products, onAdjustStock, onShowToa
         });
       });
     });
-    return list;
+    return items;
   }, [products]);
 
-  const stopCamera = () => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-    setCameraActive(false);
-  };
-
-  useEffect(() => {
-    if (!isOpen) {
-      stopCamera();
-      setSkuInput('');
-      setCameraError('');
-    }
-    return () => stopCamera();
-  }, [isOpen]);
-
-  if (!isOpen) return null;
-
-  const startCameraScan = async () => {
-    setCameraError('');
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraError('Tu navegador no permite acceso a la cámara aquí. Usa el buscador de SKU abajo.');
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' }
-      });
-      streamRef.current = stream;
-      setCameraActive(true);
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-      }
-
-      if ('BarcodeDetector' in window) {
-        const detector = new window.BarcodeDetector({
-          formats: ['qr_code', 'code_128', 'ean_13']
-        });
-        const scanLoop = async () => {
-          if (!streamRef.current || !videoRef.current) return;
-          try {
-            const codes = await detector.detect(videoRef.current);
-            if (codes.length > 0) {
-              const raw = codes[0].rawValue;
-              setSkuInput(raw);
-              onShowToast(`Código leído: ${raw}`);
-              stopCamera();
-              return;
-            }
-          } catch {
-            // ignorar frame
-          }
-          if (streamRef.current) requestAnimationFrame(scanLoop);
-        };
-        requestAnimationFrame(scanLoop);
-      } else {
-        setCameraError('Cámara activa (sin lector nativo QR en este navegador; ingresa el SKU manualmente).');
-      }
-    } catch {
-      setCameraError('No se pudo abrir la cámara. Puedes escribir o pegar el código SKU abajo.');
-    }
-  };
-
   const filteredSkus = useMemo(() => {
-    const q = skuInput.trim().toLowerCase();
-    if (!q) return skuCatalog.slice(0, 12);
-    return skuCatalog
+    const q = query.trim().toLowerCase();
+    if (!q) return allSkus.slice(0, 12);
+    return allSkus
       .filter(
         (item) =>
           item.sku.toLowerCase().includes(q) ||
@@ -2278,8 +2377,34 @@ const QuickScannerModal = ({ isOpen, onClose, products, onAdjustStock, onShowToa
           item.productName.toLowerCase().includes(q) ||
           item.colorName.toLowerCase().includes(q)
       )
-      .slice(0, 15);
-  }, [skuCatalog, skuInput]);
+      .slice(0, 20);
+  }, [allSkus, query]);
+
+  if (!isOpen) return null;
+
+  const handleScanSubmit = (e) => {
+    e.preventDefault();
+    const clean = query.trim().toUpperCase();
+    if (!clean) return;
+
+    const exact = allSkus.find((item) => item.sku === clean);
+    if (!exact) {
+      onShowToast(`No se encontró el SKU exacto "${clean}"`, 'warning');
+      return;
+    }
+
+    const delta = actionMode === 'out' ? -1 : 1;
+    if (delta < 0 && exact.stock <= 0) {
+      onShowToast(`${exact.sku} ya está agotado (0 pzas)`, 'warning');
+      return;
+    }
+    onAdjustStock(exact.productId, exact.colorName, exact.size, delta);
+    onShowToast(
+      `${delta > 0 ? '+1 entrada' : '-1 salida'}: ${exact.productName} (${exact.colorName}/${exact.size})`
+    );
+    setQuery('');
+    inputRef.current?.focus();
+  };
 
   return (
     <div className="fixed inset-0 z-50 bg-neutral-950/60 backdrop-blur-xs flex items-center justify-center p-4">
@@ -2287,7 +2412,7 @@ const QuickScannerModal = ({ isOpen, onClose, products, onAdjustStock, onShowToa
         <div className="px-5 py-4 border-b border-neutral-200 flex items-center justify-between bg-neutral-50">
           <div className="flex items-center gap-2">
             <QrCode className="w-4 h-4 text-neutral-950" />
-            <h3 className="font-bold text-neutral-950 text-sm">Escáner QR / Salida Rápida SKU</h3>
+            <h3 className="font-bold text-neutral-950 text-sm">Escáner Rápido de SKU</h3>
           </div>
           <button
             type="button"
@@ -2298,86 +2423,101 @@ const QuickScannerModal = ({ isOpen, onClose, products, onAdjustStock, onShowToa
           </button>
         </div>
 
-        <div className="p-5 overflow-y-auto space-y-4">
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={skuInput}
-                onChange={(e) => setSkuInput(e.target.value)}
-                placeholder="Escanea o escribe código/SKU (ej. OV-01-NEG-G)..."
-                className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-neutral-300 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-neutral-950"
-              />
-            </div>
+        <div className="p-5 space-y-4 overflow-y-auto">
+          <div className="grid grid-cols-2 bg-neutral-100 p-1 rounded-xl">
             <button
               type="button"
-              onClick={cameraActive ? stopCamera : startCameraScan}
-              className={`px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 shrink-0 ${
-                cameraActive
-                  ? 'bg-red-600 text-white'
-                  : 'bg-neutral-950 text-white hover:bg-neutral-800'
+              onClick={() => setActionMode('out')}
+              className={`py-2 text-xs font-bold rounded-lg transition-all ${
+                actionMode === 'out'
+                  ? 'bg-red-600 text-white shadow-sm'
+                  : 'text-neutral-600 hover:text-neutral-900'
               }`}
             >
-              <Camera className="w-4 h-4" />
-              {cameraActive ? 'Detener' : 'Cámara'}
+              Modo Salida / Venta (-1)
+            </button>
+            <button
+              type="button"
+              onClick={() => setActionMode('in')}
+              className={`py-2 text-xs font-bold rounded-lg transition-all ${
+                actionMode === 'in'
+                  ? 'bg-emerald-600 text-white shadow-sm'
+                  : 'text-neutral-600 hover:text-neutral-900'
+              }`}
+            >
+              Modo Entrada (+1)
             </button>
           </div>
 
-          {cameraError && (
-            <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 p-2.5 rounded-xl">
-              {cameraError}
-            </p>
-          )}
+          <form onSubmit={handleScanSubmit} className="flex items-center gap-2">
+            <input
+              ref={inputRef}
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value.toUpperCase())}
+              placeholder="Escanea etiqueta QR o escribe SKU (ej. OV-01-NEG-M)..."
+              className="flex-1 px-3.5 py-2.5 rounded-xl border border-neutral-300 text-sm font-mono font-bold uppercase focus:outline-none focus:ring-2 focus:ring-neutral-950"
+            />
+            <button
+              type="submit"
+              className="px-4 py-2.5 rounded-xl bg-neutral-950 text-white text-xs font-bold hover:bg-neutral-800 shrink-0"
+            >
+              Aplicar
+            </button>
+          </form>
 
-          {cameraActive && (
-            <div className="rounded-xl overflow-hidden bg-black aspect-video">
-              <video ref={videoRef} autoPlay playsInline className="w-full h-full object-cover" />
-            </div>
-          )}
-
-          <div className="divide-y divide-neutral-100 border border-neutral-200 rounded-xl overflow-hidden">
-            {filteredSkus.map((item) => (
-              <div
-                key={item.sku}
-                className="p-3 flex items-center justify-between gap-2 bg-white hover:bg-neutral-50"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-800">
-                      {item.sku}
-                    </span>
-                    <span className="text-xs font-bold text-neutral-900 truncate">
-                      {item.productName}
-                    </span>
+          <div className="border border-neutral-200 rounded-xl divide-y divide-neutral-100 max-h-72 overflow-y-auto">
+            {filteredSkus.length === 0 ? (
+              <p className="p-4 text-center text-xs text-neutral-500">
+                No se encontraron prendas con ese código.
+              </p>
+            ) : (
+              filteredSkus.map((item) => (
+                <div
+                  key={item.sku}
+                  className="px-3.5 py-2.5 flex items-center justify-between gap-2 bg-white hover:bg-neutral-50"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className="w-4 h-4 rounded-full border border-neutral-300 shrink-0"
+                      style={{ backgroundColor: item.colorHex }}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-neutral-900 truncate">
+                        {item.productName} · {item.colorName} ({item.size})
+                      </p>
+                      <p className="text-[10px] font-mono text-neutral-500">
+                        {item.sku} · Stock: <strong>{item.stock}</strong>
+                      </p>
+                    </div>
                   </div>
-                  <p className="text-[11px] text-neutral-500 mt-0.5">
-                    {item.colorName} · Talla <strong>{item.size}</strong> · Stock actual:{' '}
-                    <strong className={item.stock === 0 ? 'text-red-600' : 'text-neutral-900'}>
-                      {item.stock}
-                    </strong>
-                  </p>
-                </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    disabled={item.stock === 0}
-                    onClick={() => onAdjustStock(item.productId, item.colorName, item.size, -1)}
-                    className="px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-xs font-bold hover:bg-red-700 disabled:opacity-35"
-                  >
-                    -1 Venta
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onAdjustStock(item.productId, item.colorName, item.size, 1)}
-                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700"
-                  >
-                    +1
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      disabled={item.stock <= 0}
+                      onClick={() => {
+                        onAdjustStock(item.productId, item.colorName, item.size, -1);
+                        onShowToast(`-1 salida: ${item.sku}`);
+                      }}
+                      className="w-7 h-7 rounded-lg border border-neutral-300 flex items-center justify-center text-neutral-700 hover:bg-red-600 hover:text-white hover:border-red-600 disabled:opacity-35"
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onAdjustStock(item.productId, item.colorName, item.size, 1);
+                        onShowToast(`+1 entrada: ${item.sku}`);
+                      }}
+                      className="w-7 h-7 rounded-lg border border-neutral-300 flex items-center justify-center text-neutral-700 hover:bg-emerald-600 hover:text-white hover:border-emerald-600"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
       </div>
@@ -2386,23 +2526,19 @@ const QuickScannerModal = ({ isOpen, onClose, products, onAdjustStock, onShowToa
 };
 
 // ============================================================================
-// MODAL GENERADOR E IMPRESIÓN DE ETIQUETAS QR DE LA TIENDA (EXCLUSIVO ADMIN)
+// MODAL PARA IMPRIMIR ETIQUETAS QR POR VARIANTE (ADMIN)
 // ============================================================================
 
 const PrintLabelsModal = ({ isOpen, onClose, data, storeConfig, onShowToast }) => {
-  const [labelFormat, setLabelFormat] = useState('hangtag'); // 'hangtag' | 'sticker'
-  const [counts, setCounts] = useState({});
-
-  const product = data?.product;
+  const product = data?.product || null;
 
   const variantItems = useMemo(() => {
     if (!product) return [];
-    const list = [];
+    const items = [];
     (product.variants || []).forEach((v) => {
       SIZES.forEach((sz) => {
-        const sku = buildSkuCode(product.code || product.id, v.colorName, sz);
-        list.push({
-          sku,
+        items.push({
+          sku: buildSkuCode(product.code || product.id, v.colorName, sz),
           colorName: v.colorName,
           colorHex: v.colorHex,
           size: sz,
@@ -2410,339 +2546,187 @@ const PrintLabelsModal = ({ isOpen, onClose, data, storeConfig, onShowToast }) =
         });
       });
     });
-    return list;
+    return items;
   }, [product]);
+
+  const [counts, setCounts] = useState({});
 
   useEffect(() => {
     if (!isOpen || !product) return;
-    if (data?.initialCounts) {
-      setCounts(data.initialCounts);
-    } else {
-      const defaults = {};
-      (product.variants || []).forEach((v) => {
-        SIZES.forEach((sz) => {
-          const sku = buildSkuCode(product.code || product.id, v.colorName, sz);
-          const qty = v.stock?.[sz] || 0;
-          defaults[sku] = qty > 0 ? Math.min(qty, 10) : 0;
-        });
-      });
-      setCounts(defaults);
-    }
-  }, [isOpen, product, data]);
+    const initial = {};
+    variantItems.forEach((item) => {
+      if (data?.initialCounts && item.sku in data.initialCounts) {
+        initial[item.sku] = data.initialCounts[item.sku];
+      } else {
+        initial[item.sku] = item.stock;
+      }
+    });
+    setCounts(initial);
+  }, [isOpen, product, variantItems, data]);
 
   if (!isOpen || !product) return null;
 
+  const handleSetCount = (sku, raw) => {
+    const val = Math.min(100, Math.max(0, parseInt(raw, 10) || 0));
+    setCounts((prev) => ({ ...prev, [sku]: val }));
+  };
+
   const totalLabels = Object.values(counts).reduce((sum, n) => sum + (Number(n) || 0), 0);
 
-  const getQrUrl = (sku) =>
-    `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=1&data=${encodeURIComponent(
-      sku
-    )}`;
-
-  const handleSetCount = (sku, value) => {
-    const num = Math.max(0, Math.min(100, parseInt(value, 10) || 0));
-    setCounts((prev) => ({ ...prev, [sku]: num }));
-  };
-
-  const handleMatchStock = () => {
-    const next = {};
-    variantItems.forEach((item) => {
-      next[item.sku] = item.stock;
-    });
-    setCounts(next);
-  };
-
-  const handleClearCounts = () => {
-    const next = {};
-    variantItems.forEach((item) => {
-      next[item.sku] = 0;
-    });
-    setCounts(next);
-  };
-
   const handlePrint = () => {
-    if (totalLabels === 0) {
-      onShowToast('Selecciona al menos 1 etiqueta para imprimir', 'warning');
-      return;
-    }
-
-    const labelsToPrint = [];
+    const labelsHtml = [];
     variantItems.forEach((item) => {
       const qty = Number(counts[item.sku]) || 0;
-      for (let i = 0; i < qty; i++) {
-        labelsToPrint.push(item);
+      for (let i = 0; i < qty; i += 1) {
+        const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(
+          item.sku
+        )}`;
+        labelsHtml.push(`
+          <div class="label">
+            <div class="store">${(storeConfig?.storeName || 'TIENDA').toUpperCase()}</div>
+            <img src="${qrUrl}" alt="${item.sku}" />
+            <div class="sku">${item.sku}</div>
+            <div class="name">${product.name}</div>
+            <div class="meta">${item.colorName} · Talla ${item.size} · ${formatMXN(product.price)}</div>
+          </div>
+        `);
       }
     });
 
-    const printWindow = window.open('', '_blank', 'width=900,height=700');
-    if (!printWindow) {
-      onShowToast('Permite las ventanas emergentes para abrir la hoja de impresión', 'warning');
+    const win = window.open('', '_blank', 'width=800,height=650');
+    if (!win) {
+      onShowToast('Permite ventanas emergentes para imprimir etiquetas', 'warning');
       return;
     }
 
-    const isSticker = labelFormat === 'sticker';
-    const cardsHtml = labelsToPrint
-      .map(
-        (item) => `
-      <div class="label ${isSticker ? 'sticker' : 'hangtag'}">
-        ${!isSticker ? '<div class="punch-hole"></div>' : ''}
-        <div class="qr-wrap">
-          <img src="${getQrUrl(item.sku)}" alt="${item.sku}" />
-        </div>
-        <div class="info">
-          <div class="name">${product.name}</div>
-          <div class="meta">
-            <span class="size-pill">Talla ${item.size}</span>
-          </div>
-        </div>
-      </div>`
-      )
-      .join('');
-
-    printWindow.document.write(`<!DOCTYPE html>
-<html lang="es">
-<head>
-  <meta charset="UTF-8" />
-  <title>Etiquetas QR - ${product.name}</title>
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
-    body { background: #f5f5f5; padding: 16px; color: #111; }
-    .toolbar {
-      display: flex; justify-content: space-between; align-items: center;
-      background: #111; color: #fff; padding: 12px 16px; border-radius: 12px; margin-bottom: 16px;
-    }
-    .toolbar button {
-      background: #10b981; color: #fff; border: none; padding: 8px 16px;
-      border-radius: 8px; font-weight: 700; cursor: pointer; font-size: 13px;
-    }
-    .grid {
-      display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-start;
-    }
-    .label {
-      background: #fff; border: 1.5px dashed #aaa; border-radius: 8px;
-      page-break-inside: avoid; break-inside: avoid;
-      display: flex; flex-direction: column; align-items: center; text-align: center;
-    }
-    .hangtag {
-      width: 5.2cm; height: 8.2cm; padding: 12px 10px; justify-content: space-between;
-    }
-    .punch-hole {
-      width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid #999; margin-bottom: 2px;
-    }
-    .sticker {
-      width: 5.8cm; height: 3.2cm; padding: 8px 10px; flex-direction: row;
-      text-align: left; gap: 10px; justify-content: flex-start;
-    }
-    .qr-wrap img { width: 112px; height: 112px; display: block; }
-    .sticker .qr-wrap img { width: 82px; height: 82px; }
-    .info { width: 100%; display: flex; flex-direction: column; gap: 6px; }
-    .name { font-size: 12px; font-weight: 800; line-height: 1.25; color: #111; }
-    .meta {
-      display: flex; align-items: center; justify-content: center;
-    }
-    .sticker .meta { justify-content: flex-start; }
-    .size-pill {
-      background: #111; color: #fff; padding: 3px 10px; border-radius: 6px;
-      font-weight: 800; font-size: 12px; letter-spacing: 0.03em;
-    }
-    @media print {
-      body { background: #fff; padding: 0; }
-      .toolbar { display: none; }
-      .label { border: 1px dashed #ccc; }
-    }
-  </style>
-</head>
-<body>
-  <div class="toolbar">
-    <span><strong>${totalLabels} etiquetas QR</strong> listas (${product.name})</span>
-    <button onclick="window.print()">Imprimir ahora</button>
-  </div>
-  <div class="grid">${cardsHtml}</div>
-  <script>
-    window.onload = function() {
-      setTimeout(function() { window.print(); }, 600);
-    };
-  </script>
-</body>
-</html>`);
-    printWindow.document.close();
+    win.document.write(`
+      <!doctype html>
+      <html lang="es">
+        <head>
+          <meta charset="utf-8" />
+          <title>Etiquetas QR - ${product.name}</title>
+          <style>
+            body { font-family: system-ui, -apple-system, sans-serif; margin: 16px; }
+            .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+            .label { border: 1px dashed #999; border-radius: 10px; padding: 10px; text-align: center; page-break-inside: avoid; }
+            .store { font-size: 10px; font-weight: 800; letter-spacing: 0.08em; margin-bottom: 6px; }
+            .label img { width: 96px; height: 96px; margin: 0 auto; display: block; }
+            .sku { font-family: monospace; font-size: 11px; font-weight: 800; margin-top: 6px; }
+            .name { font-size: 11px; font-weight: 700; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+            .meta { font-size: 10px; color: #444; margin-top: 2px; }
+            @media print { body { margin: 6px; } }
+          </style>
+        </head>
+        <body>
+          <div class="grid">${labelsHtml.join('')}</div>
+          <script>window.onload = function(){ setTimeout(function(){ window.print(); }, 400); };</script>
+        </body>
+      </html>
+    `);
+    win.document.close();
   };
-
-  const previewItem =
-    variantItems.find((i) => (counts[i.sku] || 0) > 0) || variantItems[0];
 
   return (
     <div className="fixed inset-0 z-50 bg-neutral-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl border border-neutral-200 w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+      <div className="bg-white rounded-2xl border border-neutral-200 w-full max-w-lg max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
         <div className="px-6 py-4 border-b border-neutral-200 flex items-center justify-between bg-neutral-50">
           <div className="flex items-center gap-2">
             <Printer className="w-4 h-4 text-neutral-950" />
-            <h2 className="text-base font-bold text-neutral-950">
-              Etiquetas QR de Tienda — {product.name}
-            </h2>
+            <h3 className="font-bold text-neutral-950 text-sm">
+              Etiquetas QR — {product.name}
+            </h3>
           </div>
           <button
             type="button"
             onClick={onClose}
             className="p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-200"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-6 space-y-5">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-bold uppercase text-neutral-500 mb-1.5">
-                  Formato de etiqueta
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setLabelFormat('hangtag')}
-                    className={`py-2 px-3 rounded-xl border text-xs font-semibold transition-all ${
-                      labelFormat === 'hangtag'
-                        ? 'bg-neutral-950 text-white border-neutral-950'
-                        : 'bg-white text-neutral-700 border-neutral-300'
-                    }`}
-                  >
-                    Colgante (5x8 cm)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLabelFormat('sticker')}
-                    className={`py-2 px-3 rounded-xl border text-xs font-semibold transition-all ${
-                      labelFormat === 'sticker'
-                        ? 'bg-neutral-950 text-white border-neutral-950'
-                        : 'bg-white text-neutral-700 border-neutral-300'
-                    }`}
-                  >
-                    Sticker (5.8x3.2 cm)
-                  </button>
-                </div>
-              </div>
-
-              <p className="text-[11px] text-neutral-500 leading-relaxed">
-                Cada etiqueta muestra únicamente el <strong>código QR</strong>, el{' '}
-                <strong>modelo de prenda</strong> y la <strong>talla</strong>. El QR conserva el
-                SKU interno para escanearlo y descontar ventas en segundos.
-              </p>
+        <div className="p-6 space-y-4 overflow-y-auto">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-neutral-600">
+              Define cuántas etiquetas imprimir por cada color y talla:
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = {};
+                  variantItems.forEach((i) => {
+                    next[i.sku] = i.stock;
+                  });
+                  setCounts(next);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-neutral-100 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-200"
+              >
+                Usar stock
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = {};
+                  variantItems.forEach((i) => {
+                    next[i.sku] = 0;
+                  });
+                  setCounts(next);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-neutral-100 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-200"
+              >
+                Limpiar
+              </button>
             </div>
-
-            {previewItem && (
-              <div className="flex flex-col items-center justify-center p-4 rounded-2xl bg-neutral-100 border border-neutral-200">
-                <span className="text-[10px] font-bold uppercase text-neutral-400 mb-2">
-                  Vista previa de etiqueta
-                </span>
-                {labelFormat === 'hangtag' ? (
-                  <div className="w-40 bg-white border-2 border-dashed border-neutral-300 rounded-xl p-3.5 flex flex-col items-center text-center shadow-xs gap-2">
-                    <div className="w-2.5 h-2.5 rounded-full border border-neutral-400" />
-                    <img
-                      src={getQrUrl(previewItem.sku)}
-                      alt={previewItem.sku}
-                      className="w-24 h-24"
-                    />
-                    <p className="text-xs font-extrabold text-neutral-950 leading-tight line-clamp-2">
-                      {product.name}
-                    </p>
-                    <span className="px-2.5 py-0.5 rounded-md bg-neutral-950 text-white text-[11px] font-bold">
-                      Talla {previewItem.size}
-                    </span>
-                  </div>
-                ) : (
-                  <div className="w-56 bg-white border-2 border-dashed border-neutral-300 rounded-xl p-3 flex items-center gap-3 shadow-xs">
-                    <img
-                      src={getQrUrl(previewItem.sku)}
-                      alt={previewItem.sku}
-                      className="w-16 h-16 shrink-0"
-                    />
-                    <div className="min-w-0 flex flex-col items-start gap-1.5">
-                      <p className="text-xs font-extrabold text-neutral-950 leading-tight line-clamp-2">
-                        {product.name}
-                      </p>
-                      <span className="px-2 py-0.5 rounded-md bg-neutral-950 text-white text-[10px] font-bold">
-                        Talla {previewItem.size}
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
           </div>
 
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <span className="text-xs font-bold uppercase text-neutral-600">
-                Cantidad de etiquetas a imprimir por talla
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleMatchStock}
-                  className="text-xs font-semibold text-neutral-700 hover:text-neutral-950 underline"
-                >
-                  Igualar al stock
-                </button>
-                <span className="text-neutral-300">|</span>
-                <button
-                  type="button"
-                  onClick={handleClearCounts}
-                  className="text-xs font-semibold text-neutral-500 hover:text-red-600 underline"
-                >
-                  Limpiar (0)
-                </button>
-              </div>
-            </div>
-
-            <div className="border border-neutral-200 rounded-xl divide-y divide-neutral-100 max-h-56 overflow-y-auto">
-              {variantItems.map((item) => (
-                <div
-                  key={item.sku}
-                  className="px-3.5 py-2.5 flex items-center justify-between gap-2 bg-white"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      className="w-4 h-4 rounded-full border border-neutral-300 shrink-0"
-                      style={{ backgroundColor: item.colorHex }}
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-neutral-900">
-                        {item.colorName} · Talla {item.size}
-                      </p>
-                      <p className="text-[10px] font-mono text-neutral-500">
-                        {item.sku} (Stock: {item.stock})
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleSetCount(item.sku, (counts[item.sku] || 0) - 1)}
-                      className="w-7 h-7 rounded-lg border border-neutral-300 flex items-center justify-center hover:bg-neutral-100"
-                    >
-                      <Minus className="w-3 h-3" />
-                    </button>
-                    <input
-                      type="number"
-                      min="0"
-                      max="100"
-                      value={counts[item.sku] ?? 0}
-                      onChange={(e) => handleSetCount(item.sku, e.target.value)}
-                      className="w-12 py-1 text-center text-xs font-bold border border-neutral-300 rounded-lg"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleSetCount(item.sku, (counts[item.sku] || 0) + 1)}
-                      className="w-7 h-7 rounded-lg border border-neutral-300 flex items-center justify-center hover:bg-neutral-100"
-                    >
-                      <Plus className="w-3 h-3" />
-                    </button>
+          <div className="border border-neutral-200 rounded-xl divide-y divide-neutral-100 max-h-56 overflow-y-auto">
+            {variantItems.map((item) => (
+              <div
+                key={item.sku}
+                className="px-3.5 py-2.5 flex items-center justify-between gap-2 bg-white"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className="w-4 h-4 rounded-full border border-neutral-300 shrink-0"
+                    style={{ backgroundColor: item.colorHex }}
+                  />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-neutral-900">
+                      {item.colorName} · Talla {item.size}
+                    </p>
+                    <p className="text-[10px] font-mono text-neutral-500">
+                      {item.sku} (Stock: {item.stock})
+                    </p>
                   </div>
                 </div>
-              ))}
-            </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleSetCount(item.sku, (counts[item.sku] || 0) - 1)}
+                    className="w-7 h-7 rounded-lg border border-neutral-300 flex items-center justify-center hover:bg-neutral-100"
+                  >
+                    <Minus className="w-3 h-3" />
+                  </button>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    value={counts[item.sku] ?? 0}
+                    onChange={(e) => handleSetCount(item.sku, e.target.value)}
+                    className="w-12 py-1 text-center text-xs font-bold border border-neutral-300 rounded-lg"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleSetCount(item.sku, (counts[item.sku] || 0) + 1)}
+                    className="w-7 h-7 rounded-lg border border-neutral-300 flex items-center justify-center hover:bg-neutral-100"
+                  >
+                    <Plus className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+            ))}
           </div>
         </div>
 
@@ -2778,7 +2762,14 @@ const PrintLabelsModal = ({ isOpen, onClose, data, storeConfig, onShowToast }) =
 // MODAL ENTRADA DE MERCANCÍA NUEVA (CON IMAGEN + GENERACIÓN DE QR)
 // ============================================================================
 
-const MerchandiseEntryModal = ({ isOpen, onClose, products, onSubmitEntry, categories = CATEGORIES }) => {
+const MerchandiseEntryModal = ({
+  isOpen,
+  onClose,
+  products,
+  onSubmitEntry,
+  categories = CATEGORIES,
+  storeConfig
+}) => {
   const safeCategories = categories.length > 0 ? categories : CATEGORIES;
   const [entryType, setEntryType] = useState('new'); // 'new' | 'restock'
   const [selectedProductId, setSelectedProductId] = useState('');
@@ -2832,7 +2823,7 @@ const MerchandiseEntryModal = ({ isOpen, onClose, products, onSubmitEntry, categ
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const compressed = await compressImageFile(file);
+      const compressed = await compressProductImageWithWatermark(file, storeConfig, 800, 0.78);
       targetSetter(compressed);
       setError('');
     } catch (err) {
@@ -5633,9 +5624,9 @@ export default function App() {
                 </div>
 
                 <div className="flex-1 w-full space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-bold text-neutral-800">
-                      Logo de tu Tienda (PNG o JPG)
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <label className="block text-xs font-bold text-neutral-700">
+                      Logo de la tienda (PNG transparente o JPG)
                     </label>
                     {storeConfig.logoUrl && (
                       <button
@@ -5776,6 +5767,85 @@ export default function App() {
                           setStoreConfig({
                             ...storeConfig,
                             backgroundOpacity: Number(e.target.value)
+                          })
+                        }
+                        className="w-full accent-neutral-950 cursor-pointer"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* MARCA DE AGUA AUTOMÁTICA EN FOTOS DE PLAYERAS */}
+              <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <label className="text-xs font-bold text-neutral-800 block">
+                      Marca de Agua en Fotos de Playeras
+                    </label>
+                    <p className="text-[11px] text-neutral-500">
+                      Estampa automáticamente tu logo y nombre de negocio en cada foto nueva que subas.
+                    </p>
+                  </div>
+                  <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-semibold text-neutral-700 shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={storeConfig.watermarkEnabled !== false}
+                      onChange={(e) =>
+                        setStoreConfig({ ...storeConfig, watermarkEnabled: e.target.checked })
+                      }
+                      className="w-4 h-4 accent-neutral-950 rounded"
+                    />
+                    Activar
+                  </label>
+                </div>
+
+                {storeConfig.watermarkEnabled !== false && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-neutral-200/70">
+                    <div>
+                      <span className="block text-[11px] font-semibold text-neutral-600 mb-1.5">
+                        Posición de la marca de agua
+                      </span>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {[
+                          { id: 'corner', label: 'Esquina' },
+                          { id: 'center', label: 'Centro' },
+                          { id: 'both', label: 'Ambos' }
+                        ].map((pos) => (
+                          <button
+                            key={pos.id}
+                            type="button"
+                            onClick={() =>
+                              setStoreConfig({ ...storeConfig, watermarkPosition: pos.id })
+                            }
+                            className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border transition-all ${
+                              (storeConfig.watermarkPosition || 'both') === pos.id
+                                ? 'bg-neutral-950 text-white border-neutral-950'
+                                : 'bg-white text-neutral-700 border-neutral-300 hover:border-neutral-500'
+                            }`}
+                          >
+                            {pos.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-neutral-600 mb-1">
+                        <span>Visibilidad / Opacidad</span>
+                        <span className="font-mono text-neutral-900">
+                          {storeConfig.watermarkOpacity ?? 35}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="15"
+                        max="75"
+                        value={storeConfig.watermarkOpacity ?? 35}
+                        onChange={(e) =>
+                          setStoreConfig({
+                            ...storeConfig,
+                            watermarkOpacity: Number(e.target.value)
                           })
                         }
                         className="w-full accent-neutral-950 cursor-pointer"
@@ -6327,6 +6397,7 @@ export default function App() {
         initialProduct={editingProduct}
         onSave={handleSaveProduct}
         categories={categoriesList}
+        storeConfig={storeConfig}
       />
 
       <SizeGuideModal
@@ -6363,6 +6434,7 @@ export default function App() {
         products={products}
         onSubmitEntry={handleMerchandiseEntry}
         categories={categoriesList}
+        storeConfig={storeConfig}
       />
 
       <PrintLabelsModal
